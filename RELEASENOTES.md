@@ -1,3 +1,36 @@
+DreamFin 0.1.25 — release notes
+===============================
+
+**DreamFin** is an Emby/Jellyfin client for Enigma2 forked from DreamPlex. It
+reuses the DreamPlex user interface and replaces the Plex backend with an
+Emby/Jellyfin one. See `README.md` for setup, lineage and attribution.
+
+New in 0.1.25
+-------------
+
+- **A receiver without GStreamer's video sink now says what is missing.**
+  DreamFin plays through the receiver's GStreamer player, which needs the
+  package `gstreamer1.0-plugin-dvbmediasink` to put the picture on screen.
+  The OpenATV 8.0.1 images for Zgemma HiSilicon receivers built after 31
+  October 2026 no longer ship it: there the `servicehisilicon` plugin plays
+  instead, and all is well until that plugin is removed or disabled. From
+  then on every playback gave sound only, under the message "Your Box can't
+  decode this video stream! GStreamer plugin H.265 ... decoder not
+  available" - and it is not the codec. DreamFin now says: "The video cannot
+  be shown: the package gstreamer1.0-plugin-dvbmediasink is missing on this
+  receiver. Install it from the feed and restart the interface." The message
+  stays for 30 seconds and comes once per playback.
+
+- **Installing DreamFin brings the package along.** The DreamFin package now
+  recommends it, so `opkg` installs it together with DreamFin - on a first
+  install and on an upgrade - whenever the feed's package lists are loaded:
+  run `opkg update` before `opkg install`. Without the lists DreamFin installs
+  as before, and the message above tells you if the package is missing.
+
+Checked on a freshly flashed Zgemma H8.2H Plus running OpenATV 8.0.1. As
+shipped it plays. With `servicehisilicon` disabled it showed the new message,
+and with the package installed it played again. That image runs Python 3.14.
+
 DreamFin 0.1.24 — release notes
 ===============================
 

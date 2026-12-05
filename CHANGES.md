@@ -5,6 +5,21 @@ DreamFin is a fork of DreamPlex (a Plex client for Enigma2) with the Plex
 backend replaced by an Emby/Jellyfin one. See `RELEASENOTES.md` for the full
 release notes and `README.md` for lineage and attribution.
 
+0.1.25 — improvements
+---------------------
+* **A receiver without GStreamer's video sink now says so, instead of blaming
+  the codec.** The OpenATV 8.0.1 images for Zgemma HiSilicon receivers built
+  after 31 October 2026 no longer ship the package
+  `gstreamer1.0-plugin-dvbmediasink`. Where the `servicehisilicon` plugin has
+  been removed or disabled, nothing was left to show the video: playback gave
+  sound only, under the message "Your Box can't decode this video stream! ...
+  H.265 decoder not available". DreamFin now names the missing package and
+  says to install it from the feed and restart the interface.
+* **Installing DreamFin brings that package along.** The DreamFin package now
+  recommends it, so `opkg` installs it together with DreamFin - on a first
+  install and on an upgrade - when the feed's package lists are loaded (run
+  `opkg update` first).
+
 0.1.24 — improvement and fixes
 ------------------------------
 * **The SDR version also comes first when the HDR one would be transcoded.**
