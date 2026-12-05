@@ -66,7 +66,6 @@ Copy the resulting IPK to the receiver and install it there:
 
     scp dist/enigma2-plugin-extensions-dreamfin_*.ipk root@<box-ip>:/tmp/
     ssh root@<box-ip>
-    opkg update
     opkg install /tmp/enigma2-plugin-extensions-dreamfin_*.ipk
 
 Then restart the Enigma2 GUI. Works on OpenATV 6.4 (Python 2.7) and
@@ -80,12 +79,21 @@ needs GStreamer's video sink for the receiver: the package
 for instance the OpenATV 8.0.1 images for Zgemma HiSilicon receivers built
 after 31 October 2026, where the `servicehisilicon` plugin plays that service
 and the sink is only needed if that plugin is removed or disabled.
-DreamFin's package recommends the sink, so `opkg` installs it along with
-DreamFin whenever the feed's package lists are loaded - that is what the
-`opkg update` above is for; a receiver has none after a reboot. If the sink
-is missing all the same, DreamFin says so when you play something; to install
-it by hand: `opkg install gstreamer1.0-plugin-dvbmediasink`, then restart the
-GUI.
+If the sink is missing, DreamFin says so when you play something. To install
+it:
+
+    opkg update
+    opkg install gstreamer1.0-plugin-dvbmediasink
+
+and restart the GUI. DreamFin's own package installs nothing else with it:
+installing or upgrading DreamFin never waits on another download.
+
+Release 0.1.25 is the exception: its package recommends the sink. On a
+receiver without the sink, with the feed's package lists loaded, `opkg` then
+tries to download it first, and if it cannot - the feed does not answer, or
+the lists are older than the feed - it does not install DreamFin either. Run
+`opkg update` and try again, or install with
+`opkg install --no-install-recommends`.
 
 A fresh 7.0 or 8.0 image carries no Emby/Jellyfin account, so add your server
 from the plugin's settings after installing.

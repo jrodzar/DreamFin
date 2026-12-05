@@ -5,6 +5,5 @@ Section: extra
 Priority: optional
 Maintainer: jrodzar
 Architecture: all
-Recommends: gstreamer1.0-plugin-dvbmediasink
 Homepage: https://github.com/jrodzar/DreamFin
 Source: https://github.com/jrodzar/DreamFin

@@ -1,20 +1,28 @@
 # -*- coding: utf-8 -*-
-"""What the package asks opkg to install along with it.
+"""What the package asks opkg to install along with it: nothing.
 
 Playback needs GStreamer's video sink (gstreamer1.0-plugin-dvbmediasink), and
 the OpenATV 8.0.1 images for Zgemma HiSilicon receivers built after 31 October
-2026 do not ship it. The package RECOMMENDS the sink and must not DEPEND on
-it. Measured on a freshly flashed Zgemma H8.2H Plus (OpenATV 8.0.1,
-2026-12-05), with a package of each kind:
+2026 do not ship it. 0.1.25 made the package RECOMMEND the sink, and that had
+to go: a recommendation can stop DreamFin itself from installing. Measured on
+a freshly flashed Zgemma H8.2H Plus without the sink (OpenATV 8.0.1, opkg
+0.10.0, 2026-12-05), with a test package of each kind:
 
-- recommended, the feed's package lists loaded: opkg installs the sink with
-  DreamFin, on a first install and on an upgrade from a version that did not
-  recommend it;
+- recommended, the feed's package lists loaded and the feed answering: opkg
+  installs the sink with the plugin, on a first install and on an upgrade;
 - recommended, no package lists - a box has none after every boot, until
-  "opkg update": DreamFin installs all the same, without the sink, and its
-  player then says which package is missing;
-- depended on, no package lists: opkg refuses to install DreamFin at all
-  ("nothing provides gstreamer1.0-plugin-dvbmediasink").
+  "opkg update": the plugin installs, without the sink;
+- recommended, the lists loaded, and the sink cannot be downloaded - the feed
+  does not answer, or the lists are older than the feed and name an .ipk
+  that is no longer there: "opkg install" fails (exit 255) and the plugin is
+  neither installed nor upgraded. Measured by DreamPlex, with this same line
+  in their package;
+- depended on, no package lists: opkg refuses the plugin ("nothing provides
+  gstreamer1.0-plugin-dvbmediasink").
+
+So the package names no other package, and installing DreamFin never hangs on
+a download. The player says which package is missing
+(tests/test_plugin_error.py) and the README says how to install it.
 """
 from __future__ import absolute_import
 
@@ -44,13 +52,25 @@ def _packages(field):
 
 class TestWhatThePackageAsksFor(unittest.TestCase):
 
-	def test_it_recommends_the_gstreamer_video_sink(self):
-		self.assertIn(SINK, _packages("Recommends"))
+	def test_the_control_file_is_read(self):
+		"""Without this the cases below would pass on a control file that was
+		not read at all (DreamPlex's point)."""
+		self.assertEqual(_packages("Package"), ["enigma2-plugin-extensions-dreamfin"])
+
+	def test_it_does_not_recommend_the_gstreamer_video_sink(self):
+		self.assertNotIn(SINK, _packages("Recommends"),
+			"with the feed's lists loaded and the sink not downloadable, opkg then refuses DreamFin itself")
 
 	def test_it_does_not_depend_on_it(self):
 		for field in ("Depends", "Pre-Depends"):
 			self.assertNotIn(SINK, _packages(field),
 				"a hard dependency makes opkg refuse DreamFin on a box without the feed's package lists")
+
+	def test_installing_it_needs_no_other_package(self):
+		"""Whatever opkg would have to fetch first can fail to download, and
+		takes DreamFin down with it."""
+		for field in ("Depends", "Pre-Depends", "Recommends"):
+			self.assertEqual(_packages(field), [], "%s is not empty" % field)
 
 
 if __name__ == "__main__":
