@@ -88,13 +88,6 @@ it:
 and restart the GUI. DreamFin's own package installs nothing else with it:
 installing or upgrading DreamFin never waits on another download.
 
-Release 0.1.25 is the exception: its package recommends the sink. On a
-receiver without the sink, with the feed's package lists loaded, `opkg` then
-tries to download it first, and if it cannot - the feed does not answer, or
-the lists are older than the feed - it does not install DreamFin either. Run
-`opkg update` and try again, or install with
-`opkg install --no-install-recommends`.
-
 A fresh 7.0 or 8.0 image carries no Emby/Jellyfin account, so add your server
 from the plugin's settings after installing.
 

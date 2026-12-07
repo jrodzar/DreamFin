@@ -5,6 +5,18 @@ DreamFin is a fork of DreamPlex (a Plex client for Enigma2) with the Plex
 backend replaced by an Emby/Jellyfin one. See `RELEASENOTES.md` for the full
 release notes and `README.md` for lineage and attribution.
 
+0.1.26 — fix
+------------
+* **Installing or upgrading DreamFin could fail on a receiver without the
+  video sink.** 0.1.25 made the DreamFin package recommend
+  `gstreamer1.0-plugin-dvbmediasink`, so that `opkg` would install it along.
+  But when the receiver had its feed's package lists loaded and could not
+  download that package - the feed not answering, or lists older than the
+  feed - `opkg` gave up on DreamFin itself. The recommendation is gone:
+  DreamFin installs on its own again, and its player still says when the
+  package is missing. To install it: `opkg update`, then
+  `opkg install gstreamer1.0-plugin-dvbmediasink`, and restart the interface.
+
 0.1.25 — improvements
 ---------------------
 * **A receiver without GStreamer's video sink now says so, instead of blaming
