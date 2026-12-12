@@ -132,6 +132,13 @@ FORMER_UNI_QUALITY_HEVC_TOP = 9
 # ticks are 100 ns units: 10**4 ticks per millisecond
 TICKS_PER_MS = 10000
 
+# "Convert DTS audio to AC3" (per server, Streamed playback): the track the
+# box cannot play, and the video codecs worth asking the server to copy into
+# the MPEG-TS segments of the stream. Emby says it "copies" av1, vp9 and mpeg4
+# in there as well (measured 2026-12-12), and no box reads those out of a TS.
+DTS_CODECS = ("dts",)
+COPYABLE_VIDEO_CODECS = ("h264", "hevc")
+
 
 def ticksToMs(ticks):
 	"""RunTimeTicks/PositionTicks (100 ns units) -> integer milliseconds."""
@@ -234,6 +241,9 @@ class EmbyLibrary(object):
 		self.g_selectedMediaIndex = None
 		self.g_stream = "1"
 		self.g_transcode = "false"
+		# True while the playback being served is a video copy with its DTS
+		# track converted (set by every playLibraryMedia, both ways)
+		self.g_audioOnlyTranscode = False
 		self.g_currentMediaSourceId = None
 		# the audio/subtitle tracks the dialogs pick, consumed by transcode()
 		# (Emby has no server-side "set active stream" call): each one is
@@ -1914,11 +1924,21 @@ class EmbyLibrary(object):
 		self.g_currentMediaSourceId = sourceId
 
 		# transcoded playback (playbackType 1) swaps the direct URL for the
-		# HLS/progressive transcode URL; direct/local keep the resolved url
+		# HLS/progressive transcode URL; direct/local keep the resolved url -
+		# unless this is a streamed title whose DTS track the server is asked
+		# to convert, which is an HLS stream too (its video copied)
+		audioOnly = None
 		if self.g_transcode == "true" and not isExtraData:
 			playUrl = self.transcode(myId, url)
 		else:
-			playUrl = self.appendTokenToUrl(url)
+			audioOnly = self._audioOnlyPlan(isExtraData)
+			if audioOnly:
+				playUrl = self.audioOnlyTranscode(myId, audioOnly)
+			else:
+				playUrl = self.appendTokenToUrl(url)
+		# decided again for every playback: the title before this one must not
+		# leave its answer behind
+		self.g_audioOnlyTranscode = audioOnly is not None
 
 		playerData = {
 			"playUrl": playUrl,
@@ -1927,7 +1947,10 @@ class EmbyLibrary(object):
 			"id": jsonToStr(myId),
 			"mediaSourceId": sourceId,
 			"multiUserServer": True,  # Emby/Jellyfin always expose /Sessions
-			"playbackType": self.serverConfig_playbackType,
+			# there is an encode on the server to stop when leaving, exactly
+			# as in transcoded playback
+			"playbackType": "1" if self.g_audioOnlyTranscode else self.serverConfig_playbackType,
+			"audioOnlyTranscode": self.g_audioOnlyTranscode,
 			"connectionType": self.serverConfig_connectionType,
 			"localAuth": False,
 			"transcodingSession": self.g_playSessionId,
@@ -1960,7 +1983,7 @@ class EmbyLibrary(object):
 			"PositionTicks": msToTicks(positionMs),
 			"IsPaused": bool(isPaused),
 			"CanSeek": True,
-			"PlayMethod": "Transcode" if self.g_transcode == "true" else "DirectStream",
+			"PlayMethod": "Transcode" if (self.g_transcode == "true" or self.g_audioOnlyTranscode) else "DirectStream",
 		}
 		return self._postJson("/Sessions/Playing", body)
 
@@ -2142,35 +2165,158 @@ class EmbyLibrary(object):
 		printl("transcode URL: " + str(resolved), self, "C")
 		return resolved
 
+	#===============================================================================
+	# DTS -> AC3. "Streamed" hands the box the original file, and a box with no
+	# DTS decoder then plays the picture in silence. With the per-server option
+	# on, such a title is asked for as an HLS stream whose video the server
+	# COPIES and whose DTS track it converts to AC3 - cheap for the server, and
+	# the picture is the original one. (Idea and first patch: jakub781, issue #2.)
+	#===============================================================================
+
+	def _dtsToAc3(self):
+		return bool(getattr(self.g_serverConfig, "dtsToAc3", _emptyConfig(False)).value)
+
+	def _playingSource(self):
+		"""The MediaSource about to play - the version picked in its dialog -
+		or None when the title's detail is not at hand."""
+		item = self.streams.get("_item") if self.streams else None
+		for source in (item or {}).get("MediaSources") or []:
+			if jsonToStr(source.get("Id")) == jsonToStr(self.g_currentMediaSourceId):
+				return source
+		return None
+
+	@staticmethod
+	def _streamsOf(source, streamType):
+		return [stream for stream in source.get("MediaStreams") or [] if jsonToStr(stream.get("Type")) == streamType]
+
+	def _audioStreamToPlay(self, source):
+		"""The one audio track the converted stream would carry: the track
+		picked in the audio dialog for this title, else the one the server
+		plays by default (DefaultAudioStreamIndex follows the user's language
+		preference), else the one flagged default, else the first."""
+		audio = self._streamsOf(source, "Audio")
+		wanted = self._chosenIndex(self.g_audioChoice)
+		if wanted is None and source.get("DefaultAudioStreamIndex") is not None:
+			wanted = jsonToStr(source.get("DefaultAudioStreamIndex"))
+		if wanted is not None:
+			for stream in audio:
+				if jsonToStr(stream.get("Index")) == wanted:
+					return stream
+		for stream in audio:
+			if stream.get("IsDefault"):
+				return stream
+		return audio[0] if audio else None
+
+	def _audioOnlyPlan(self, isExtraData=False):
+		"""(video codec, audio stream Index) when this playback is to be
+		served with its video copied and its DTS track converted, else None:
+		Streamed playback only, the option on, the track about to play is
+		DTS, and a video codec the box reads out of an MPEG-TS."""
+		if isExtraData or self.g_stream != "1" or self.g_transcode == "true" or not self._dtsToAc3():
+			return None
+		source = self._playingSource()
+		if source is None:
+			return None
+		audio = self._audioStreamToPlay(source)
+		if audio is None or jsonToStr(audio.get("Codec")).lower() not in DTS_CODECS:
+			return None
+		video = self._streamsOf(source, "Video")
+		videoCodec = jsonToStr(video[0].get("Codec")).lower() if video else ""
+		if videoCodec not in COPYABLE_VIDEO_CODECS:
+			printl("DTS track, but '%s' video is not one to copy into a TS: playing the original file" % videoCodec, self, "I")
+			return None
+		return (videoCodec, jsonToStr(audio.get("Index")))
+
+	def audioOnlyTranscode(self, myId, plan):
+		"""URL of the HLS stream for plan = (video codec, audio stream Index).
+
+		Naming the SOURCE's codec with AllowVideoStreamCopy is what makes both
+		servers copy the video (measured on Emby 4.10 and Jellyfin, SDR, HDR10
+		and HLG up to 4K, 2026-12-12). No size, no video bitrate and - above
+		all - no subtitle index: any of those turns the copy into a re-encode.
+		"""
+		printl("myId: " + str(myId), self, "S")
+
+		videoCodec, audioIndex = plan
+		params = [
+			("DeviceId", self.g_sessionID),
+			("MediaSourceId", self.g_currentMediaSourceId or ""),
+			("PlaySessionId", self.g_playSessionId),
+			("VideoCodec", videoCodec),
+			("AllowVideoStreamCopy", "true"),
+			("AudioCodec", "ac3"),
+			("AllowAudioStreamCopy", "false"),
+			("AudioStreamIndex", audioIndex),
+			("AudioChannels", "6"),
+			("AudioBitrate", "640000"),
+			("SegmentContainer", "ts"),
+		]
+		masterPath = "/Videos/%s/master.m3u8?%s" % (jsonToStr(myId), self._encodeParams(params))
+		masterUrl = self.appendTokenToUrl(self.getContentUrl(masterPath))
+
+		resolved = self._prefetchMasterPlaylist(masterUrl, preferVideoCopy=True)
+		printl("audio-only transcode URL: " + str(resolved), self, "C")
+		return resolved
+
+	def videoCopyState(self, itemId):
+		"""What the server says it does with the video of the stream it is
+		serving this box for itemId: True (copies it), False (re-encodes it),
+		or None when it does not say - no session of ours playing that title,
+		or no TranscodingInfo yet (Emby only fills it in after the
+		playback-start report)."""
+		sessions = self.getJson(self.getContentUrl("/Sessions?DeviceId=%s" % self.g_sessionID))
+		if not isinstance(sessions, list):
+			return None
+		for session in sessions:
+			if not isinstance(session, dict) or jsonToStr(session.get("DeviceId")) != jsonToStr(self.g_sessionID):
+				continue
+			if jsonToStr((session.get("NowPlayingItem") or {}).get("Id")) != jsonToStr(itemId):
+				continue
+			direct = (session.get("TranscodingInfo") or {}).get("IsVideoDirect")
+			if direct is True or direct is False:
+				return direct
+		return None
+
 	@staticmethod
 	def _encodeParams(pairs):
 		return "&".join("%s=%s" % (k, v) for k, v in pairs)
 
-	def _prefetchMasterPlaylist(self, masterUrl):
+	def _prefetchMasterPlaylist(self, masterUrl, preferVideoCopy=False):
 		"""GET the master playlist so the server starts the encode, then hand
 		the player the media playlist it points at (absolutized, with api_key).
-		Falls back to the master URL itself on any hiccup."""
+		Falls back to the master URL itself on any hiccup.
+
+		Which one, when it lists several: the last - unless preferVideoCopy.
+		For an HDR source Jellyfin lists the stream that was asked for FIRST
+		and two re-encoded SDR fall-backs after it (hevc, then h264); taking
+		the last one there turned a video copy into a thumbnail-sized h264
+		encode (measured 2026-12-12). The variant that copies says so in its
+		own URL, on both servers."""
 		payload = self.doRequest(masterUrl, timeout=PAGED_REQUEST_TIMEOUT)
 		if not payload:
 			return masterUrl
 
 		base = masterUrl.split("?", 1)[0].rsplit("/", 1)[0]
-		lastUrl = None
+		urls = []
 		try:
 			for raw in payload.decode("utf-8", "replace").splitlines():
 				line = raw.strip()
 				if not line or line.startswith("#"):
 					continue
 				if line.startswith("http"):
-					lastUrl = line
+					urls.append(line)
 				else:
-					lastUrl = "%s/%s" % (base, line)
+					urls.append("%s/%s" % (base, line))
 		except Exception as ex:
 			printl("master playlist parse failed: " + str(ex), self, "W")
 
-		if not lastUrl:
+		if not urls:
 			return masterUrl
-		return self.appendTokenToUrl(lastUrl)
+		chosen = urls[-1]
+		if preferVideoCopy:
+			copies = [url for url in urls if "allowvideostreamcopy=true" in url.lower()]
+			chosen = copies[0] if copies else urls[0]
+		return self.appendTokenToUrl(chosen)
 
 	def stopEncoding(self):
 		"""Tear down the active transcode session (best effort)."""

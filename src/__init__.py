@@ -216,7 +216,9 @@ def initServerEntryConfig():
 	printl("playbackType: " + str(config.plugins.dreamfin.Entries[i].playbackType.value), "__init__::initServerEntryConfig", "D")
 
 	# STREAMED
-	# no options at the moment
+	# for the boxes that play no sound on DTS: the server converts that track
+	# to AC3 and copies the video (EmbyLibrary.audioOnlyTranscode)
+	config.plugins.dreamfin.Entries[i].dtsToAc3 = ConfigYesNo(default=False)
 
 	# TRANSCODED
 	config.plugins.dreamfin.Entries[i].universalTranscoder = ConfigYesNo(default=True)

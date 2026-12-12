@@ -75,6 +75,10 @@ SUBTITLES_CONTENT = None
 # how often the progress ticker reports to the server. It doubles as the
 # transcode keepalive, so it must keep beating for the whole playback
 TIMELINE_TICK_MS = 5000
+# "Convert DTS audio to AC3": how long into the playback the server is asked
+# whether it really copies the video, and how many times while it does not say
+COPY_GUARD_MS = 6000
+COPY_GUARD_TRIES = 3
 
 
 #===============================================================================
@@ -174,6 +178,9 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	subtitleWatcher = None
 	seekwatcherThread = None
 	missingVideoSinkNotified = False
+	audioOnlyTranscode = False
+	copyGuard = None
+	copyGuardTries = 0
 
 	#mh
 	mhSeekHack = 0
@@ -770,6 +777,8 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		if not self.isExtraData:
 			startMs = int((self.resumeStamp or 0) * 1000) if self.resume else 0
 			fireAndForget(lambda: self.plexInstance.reportPlaybackStart(self.id, startMs, False))
+			if self.audioOnlyTranscode:
+				self.startCopyGuard()
 
 		#mh
 		sesd = self.plexInstance.getSelectedEmbeddedSubtitleData()
@@ -1051,6 +1060,68 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		printl("", self, "C")
 
 	#===========================================================================
+	# "Convert DTS audio to AC3" asks the server to COPY the video. Should it
+	# re-encode it instead, that is a whole 4K encode nobody asked for (or a
+	# thumbnail-sized picture, depending on the server): a few seconds in, ask
+	# the server what it is doing, and stop if so. A single-shot timer and a
+	# worker thread - nothing here may wait on the main loop.
+	#===========================================================================
+	def startCopyGuard(self):
+		printl("", self, "S")
+
+		if self.copyGuard is not None:
+			self.copyGuard.stop()
+		self.copyGuardTries = COPY_GUARD_TRIES
+		self.copyGuard = eTimer()
+		self.copyGuard.callback.append(self.checkVideoCopy)
+		self.copyGuard.start(COPY_GUARD_MS, True)
+
+		printl("", self, "C")
+
+	#===========================================================================
+	#
+	#===========================================================================
+	def checkVideoCopy(self):
+		printl("", self, "S")
+
+		playback, itemId = self.transcodingSession, self.id
+		runInThread(lambda: self.plexInstance.videoCopyState(itemId),
+			lambda state, error: self.onVideoCopyChecked(playback, state, error))
+
+		printl("", self, "C")
+
+	#===========================================================================
+	#
+	#===========================================================================
+	def onVideoCopyChecked(self, playback, state, error):
+		"""state: True (the video is copied), False (it is being re-encoded) or
+		None - the server does not say: not yet, not to this user, or not at
+		all. Only an outright False stops anything."""
+		printl("state: %s, error: %s" % (state, error), self, "S")
+
+		if self.copyGuard is None or playback != self.transcodingSession:
+			# the player is gone, or already on another title
+			printl("", self, "C")
+			return
+
+		if state is False:
+			if not self.execing:
+				# one of our dialogs is on top, and a screen cannot close
+				# under it: come back when it is gone
+				self.copyGuard.start(COPY_GUARD_MS, True)
+			else:
+				printl("the server re-encodes the video instead of copying it: stopping", self, "W")
+				Notifications.AddNotification(MessageBox, _("The server is converting the video of this title instead of copying it, so playback was stopped.\nPlay it with the Transcoded playback type, or turn off 'Convert DTS audio to AC3' for this server."), type=MessageBox.TYPE_INFO, timeout=20)
+				self.leavePlayer()
+
+		elif state is None:
+			self.copyGuardTries -= 1
+			if self.copyGuardTries > 0:
+				self.copyGuard.start(COPY_GUARD_MS, True)
+
+		printl("", self, "C")
+
+	#===========================================================================
 	#
 	#===========================================================================
 	def pauseService(self):
@@ -1125,6 +1196,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		self.url = str(self.playbackData['playUrl'])
 		self.transcodingSession = str(self.playbackData['transcodingSession'])
 		self.playbackType = str(self.playbackData['playbackType'])
+		self.audioOnlyTranscode = bool(self.playbackData.get('audioOnlyTranscode'))
 		self.connectionType = str(self.playbackData['connectionType'])
 		self.universalTranscoder = self.playbackData['universalTranscoder']
 		self.localAuth = self.playbackData['localAuth']
@@ -1488,6 +1560,10 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		# firing after the player was gone
 		if self.seekwatcherThread is not None:
 			self.seekwatcherThread.stop()
+
+		if self.copyGuard is not None:
+			self.copyGuard.stop()
+			self.copyGuard = None
 
 		# we stop playback here
 		self.session.nav.stopService()

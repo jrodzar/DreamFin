@@ -44,6 +44,9 @@ What it does
   than one media source, audio and subtitle tracks can be picked (with
   burn-in for image subtitles when transcoding), and trailers play where the
   server exposes them.
+  For receivers that play no sound on DTS tracks, a per-server option
+  (*Convert DTS audio to AC3*, Streamed playback) has the server convert
+  just that track and copy the video untouched.
 * **Watch state that round-trips.** Playback position is reported back to the
   server and the *resume* point comes back the next time you open the item;
   watched / unwatched toggles sync both ways; a library refresh is available

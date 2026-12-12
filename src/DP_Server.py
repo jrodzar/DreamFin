@@ -359,6 +359,7 @@ class DPS_ServerConfig(ConfigListScreen, Screen, DPH_PlexScreen):
 		self.cfglist.append(getConfigListEntry(_(" > Playback Type"), self.current.playbackType, _(" ")))
 		if self.current.playbackType.value == "0":
 			self.useMappings = False
+			self.cfglist.append(getConfigListEntry(_(" >> Convert DTS audio to AC3"), self.current.dtsToAc3, _("For receivers that play no sound on DTS tracks: the server converts only the audio to AC3 and copies the video untouched (H.264 and HEVC only). The stream then carries a single audio track - the one picked with the Audio key before playing, else the server's default - and no embedded subtitles.")))
 
 		elif self.current.playbackType.value == "1":
 			self.useMappings = False

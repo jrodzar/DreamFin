@@ -1936,3 +1936,12 @@ msgstr "Configura un nombre de usuario para que la clave API sepa qué bibliotec
 
 msgid "The video cannot be shown: the package gstreamer1.0-plugin-dvbmediasink is missing on this receiver.\nInstall it from the feed and restart the interface."
 msgstr "No se puede mostrar el vídeo: falta el paquete gstreamer1.0-plugin-dvbmediasink en este receptor.\nHay que instalarlo desde el feed y reiniciar la interfaz."
+
+msgid " >> Convert DTS audio to AC3"
+msgstr " >> Convertir el audio DTS a AC3"
+
+msgid "For receivers that play no sound on DTS tracks: the server converts only the audio to AC3 and copies the video untouched (H.264 and HEVC only). The stream then carries a single audio track - the one picked with the Audio key before playing, else the server's default - and no embedded subtitles."
+msgstr "Para receptores que no dan sonido con las pistas DTS: el servidor convierte solo el audio a AC3 y copia el vídeo sin tocarlo (solo H.264 y HEVC). La emisión lleva entonces una única pista de audio - la elegida con la tecla Audio antes de reproducir o, si no, la predeterminada del servidor - y ningún subtítulo incrustado."
+
+msgid "The server is converting the video of this title instead of copying it, so playback was stopped.\nPlay it with the Transcoded playback type, or turn off 'Convert DTS audio to AC3' for this server."
+msgstr "El servidor está convirtiendo el vídeo de este título en vez de copiarlo, así que se ha detenido la reproducción.\nReprodúcelo con el tipo de reproducción Transcodificado, o desactiva 'Convertir el audio DTS a AC3' en este servidor."
