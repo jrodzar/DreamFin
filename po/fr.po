@@ -599,11 +599,11 @@ msgstr "Codecs son:"
 msgid ""
 "Audio Functions\n"
 "\n"
-"Please take note that switching the language here will take only effect if you enable transcoding!"
+"Please take note that switching the language here will take only effect if you enable transcoding, or pick a DTS track with 'Convert DTS audio to AC3' turned on!"
 msgstr ""
 "Fonctions son\n"
 "\n"
-"Notez que changement de langue ici aura l'effet UNIQUEMENT si vous activez le transcodage!"
+"Notez que changement de langue ici aura l'effet UNIQUEMENT si vous activez le transcodage, ou si vous choisissez une piste DTS avec 'Convert DTS audio to AC3' activé!"
 
 #: ../src/DP_View.py:297
 msgid "Audio:"

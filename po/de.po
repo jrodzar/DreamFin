@@ -878,11 +878,11 @@ msgstr ""
 msgid ""
 "Audio Functions\n"
 "\n"
-"Please take note that switching the language here will take only effect if you enable transcoding!"
+"Please take note that switching the language here will take only effect if you enable transcoding, or pick a DTS track with 'Convert DTS audio to AC3' turned on!"
 msgstr ""
 "Audio Funktionen\n"
 "\n"
-"Bitte beachten Sie, dass die Änderung nur aktiv wird wenn als Abspielmodus transkodieren verwenden!"
+"Bitte beachten Sie, dass die Änderung nur aktiv wird wenn als Abspielmodus transkodieren verwenden, oder wenn Sie eine DTS-Spur wählen und 'Convert DTS audio to AC3' eingeschaltet ist!"
 
 #: /hdd/workspaces/DreamPlex/src/DP_View.py:2173
 msgid "Are you sure?"

@@ -869,8 +869,9 @@ msgid ""
 "Audio Functions\n"
 "\n"
 "Please take note that switching the language here will take only effect if "
-"you enable transcoding!"
-msgstr "Funciones de Audio\n\n¡Recuerde que cambiar el idioma aquí solo tiene efecto si habilita la transcodificación!"
+"you enable transcoding, or pick a DTS track with 'Convert DTS audio to AC3' "
+"turned on!"
+msgstr "Funciones de Audio\n\n¡Recuerde que cambiar el idioma aquí solo tiene efecto si habilita la transcodificación, o si elige una pista DTS con 'Convertir el audio DTS a AC3' activado!"
 
 #: /hdd/workspaces/DreamPlex/src/DP_View.py:2173
 msgid "Are you sure?"

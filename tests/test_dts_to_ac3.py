@@ -24,6 +24,7 @@ the source and run against stand-ins, as tests/test_plugin_error.py does.
 from __future__ import absolute_import
 
 import ast
+import io
 import os
 import re
 import sys
@@ -39,6 +40,12 @@ from src.DP_EmbyLibrary import COPYABLE_VIDEO_CODECS  # noqa: E402
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 PLAYER = os.path.join(SRC, "DP_Player.py")
 SERVER = os.path.join(SRC, "DP_Server.py")
+PO = os.path.join(os.path.dirname(SRC), "po")
+
+try:
+	_TEXT_TYPES = (str, unicode)  # noqa: F821 - py2.7 only
+except NameError:
+	_TEXT_TYPES = (str,)
 
 AUTH_PATH = "/Users/AuthenticateByName"
 EMBY_UID = "user0000000000000000000000000001"
@@ -808,6 +815,92 @@ class TestTheSetting(unittest.TestCase):
 		streamed = text.index('if self.current.playbackType.value == "0":')
 		transcoded = text.index('elif self.current.playbackType.value == "1":')
 		self.assertTrue(streamed < text.index("self.current.dtsToAc3") < transcoded)
+
+
+def _po_entries(path):
+	"""[(msgid, msgstr)] of a .po file: continuation lines joined, escapes undone."""
+	with io.open(path, encoding="utf-8") as handle:
+		text = handle.read()
+
+	def plain(value):
+		return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)), value)
+
+	entries = []
+	for block in re.split(r"\n[ \t]*\n", text):
+		fields, current = {}, None
+		for line in block.splitlines():
+			line = line.strip()
+			if line.startswith("#"):
+				continue
+			match = re.match(r'(msgid|msgstr)\s+"(.*)"$', line)
+			if match:
+				current = match.group(1)
+				fields[current] = match.group(2)
+			elif current and line.startswith('"') and line.endswith('"'):
+				fields[current] += line[1:-1]
+			else:
+				current = None  # msgctxt, plurals: none of them is this hint
+		if "msgid" in fields:
+			entries.append((plain(fields["msgid"]), plain(fields.get("msgstr", ""))))
+	return entries
+
+
+class TestTheAudioDialogSaysSo(unittest.TestCase):
+	"""The dialog behind the Audio key said a pick only counts when transcoding.
+
+	With the option on, a DTS pick counts in Streamed playback too - it is how
+	the user chooses WHICH track gets converted - and a hint that says otherwise
+	sends them away from the one key that does it.
+
+	The hint is a msgid. Rewording it orphans every translation of the old
+	wording without a sound: gettext hands the key back and the dialog simply
+	turns English. So a catalogue that carries the hint must carry THIS one.
+	"""
+
+	OPENING = "Audio Functions\n\n"
+	OPTION = "Convert DTS audio to AC3"
+
+	def _hint(self):
+		with open(os.path.join(SRC, "DP_View.py"), "rb") as handle:
+			tree = ast.parse(handle.read())
+		found = []
+		for node in ast.walk(tree):
+			if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_" and node.args):
+				continue
+			value = getattr(node.args[0], "s", getattr(node.args[0], "value", None))
+			if isinstance(value, _TEXT_TYPES) and value.startswith(self.OPENING):
+				found.append(value)
+		self.assertEqual(len(found), 1, "the audio dialog and its hint, once")
+		return found[0]
+
+	def test_the_hint_names_the_option_as_the_settings_screen_does(self):
+		self.assertIn("'%s'" % self.OPTION, self._hint())
+		with open(SERVER, "rb") as handle:
+			self.assertIn('_(" >> %s")' % self.OPTION, handle.read().decode("utf-8"))
+
+	def test_no_catalogue_is_left_with_another_wording(self):
+		hint = self._hint()
+		carrying = []
+		for name in sorted(os.listdir(PO)):
+			if not name.endswith(".po"):
+				continue
+			for msgid, msgstr in _po_entries(os.path.join(PO, name)):
+				if not msgid.startswith(self.OPENING):
+					continue
+				self.assertEqual(msgid, hint,
+					"%s translates a wording of the audio hint that the dialog no "
+					"longer uses: that translation can never be shown" % name)
+				self.assertTrue(msgstr.strip(), "%s: the hint has no translation" % name)
+				carrying.append(name)
+		# a guard that stops seeing anything passes exactly like one that works
+		self.assertIn("es.po", carrying)
+		self.assertTrue(len(carrying) >= 4, carrying)
+
+	def test_the_spanish_hint_names_the_option_as_the_spanish_settings_do(self):
+		entries = dict(_po_entries(os.path.join(PO, "es.po")))
+		label = entries[" >> %s" % self.OPTION].replace(">>", "").strip()
+		self.assertTrue(label and label != self.OPTION, label)
+		self.assertIn("'%s'" % label, entries[self._hint()])
 
 
 if not hasattr(unittest.TestCase, "assertRegex"):  # py2.7
