@@ -64,7 +64,7 @@ from .DPH_Singleton import Singleton
 #from .DP_Summary import DreamplexPlayerSummary
 from .DPH_ScreenHelper import DPH_ScreenHelper
 
-from .__common__ import printl2 as printl, buildMediaChoiceName, encodeThat, runInThread, fireAndForget, IMAGE_SIZE_PLACEHOLDER, isCompleteImage, PlaybackClock, isMissingVideoSinkError
+from .__common__ import printl2 as printl, buildMediaChoiceName, encodeThat, runInThread, sessionReports, IMAGE_SIZE_PLACEHOLDER, isCompleteImage, PlaybackClock, isMissingVideoSinkError
 from .__init__ import _  # _ is translation
 
 
@@ -147,6 +147,8 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	id = None
 	url = None
 	transcodingSession = None
+	mediaSourceId = None
+	reportedPaused = False
 	universalTranscoder = False
 	transcoderHeartbeat = None
 	videoData = None
@@ -206,6 +208,10 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 				InfoBarServiceErrorPopupSupport, InfoBarExtensions, InfoBarNotifications:
 			printl("x: " + str(x), self, "D")
 			x.__init__(self)
+
+		# InfoBarSeek tells us every seek state it settles on: that, and not
+		# the pause key, is what the clock and the pause reports follow
+		self.onPlayStateChanged.append(self.onSeekStateChanged)
 		printl("currentIndex: " + str(currentIndex), self, "D")
 
 		self.listViewList = listViewList
@@ -776,7 +782,11 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		# else the dashboard sits at 0 until the first 30s progress tick.
 		if not self.isExtraData:
 			startMs = int((self.resumeStamp or 0) * 1000) if self.resume else 0
-			fireAndForget(lambda: self.plexInstance.reportPlaybackStart(self.id, startMs, False))
+			# the report is queued and leaves a moment later: all it says is
+			# read HERE, while this title is still the one being started
+			library, itemId, sourceId, playback = self.plexInstance, self.id, self.mediaSourceId, self.transcodingSession
+			transcoding = self.playbackType == "1"
+			sessionReports.send(lambda: library.reportPlaybackStart(itemId, startMs, False, sourceId, playback, transcoding))
 			if self.audioOnlyTranscode:
 				self.startCopyGuard()
 
@@ -1132,15 +1142,52 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			self.transcoderHeartbeat.callback.append(self.keepTranscoderAlive)
 			self.transcoderHeartbeat.start(10000, False)
 
-		if self.timelineWatcher is not None:
-			self.timelineWatcher.stop()
-
-		if self.playbackClock is not None:
-			self.playbackClock.pause()
-
+		# the progress ticker is NOT stopped: a paused playback goes on being
+		# reported (as paused) or the server drops the session after a minute.
+		# The clock and the pause report follow the seek state this ends in,
+		# see onSeekStateChanged()
 		super(DP_Player, self).pauseService()
 
 		printl("", self, "C")
+
+	#===========================================================================
+	#
+	#===========================================================================
+	def onSeekStateChanged(self, state):
+		"""Follow the pause: stop and restart our clock, and tell the server.
+
+		enigma2 calls this with every seek state it settles on. The clock and
+		the ticker used to hang on pauseService()/unPauseService() instead:
+
+		- the server was never told of a pause. pauseService() stopped the
+		  ticker without a word, so the server went on advancing the position
+		  by itself, dropped the session about a minute later and stored the
+		  resume point that far ahead (measured 2026-12-12);
+		- unPauseService() is not the only way out of a pause. With "resume
+		  as before the pause" picked in the image's seek settings the pause
+		  key ends it through setSeekState(), and nothing restarted the ticker
+		  or the clock (read in InfoBarGenerics of OpenATV 6.4, 7.6 and 8.0);
+		- a pause that enigma2 turns down (a service that cannot pause) was
+		  taken for one.
+
+		The seek state covers the three. It is read from self.seekstate, as
+		updateTimeline() reads it: while winding by jumps the state handed
+		over is a made-up one.
+		"""
+		paused = (self.seekstate == self.SEEK_STATE_PAUSE)
+
+		if self.playbackClock is not None:
+			if paused:
+				self.playbackClock.pause()
+			else:
+				self.playbackClock.resume()
+
+		if paused != self.reportedPaused:
+			self.reportedPaused = paused
+
+			# now, not at the next tick up to five seconds away
+			if self.timelineWatcher is not None:
+				self.updateTimeline()
 
 	#===========================================================================
 	#
@@ -1154,11 +1201,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		if self.transcoderHeartbeat is not None:
 			self.transcoderHeartbeat.stop()
 
-		if self.playbackClock is not None:
-			self.playbackClock.resume()
-
-		if self.timelineWatcher is not None:
-			self.timelineWatcher.start(TIMELINE_TICK_MS, False)
+		# clock and report: onSeekStateChanged(), called by the line above
 
 		printl("", self, "S")
 	#===========================================================================
@@ -1195,6 +1238,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		self.multiUserServer = self.playbackData['multiUserServer']
 		self.url = str(self.playbackData['playUrl'])
 		self.transcodingSession = str(self.playbackData['transcodingSession'])
+		self.mediaSourceId = self.playbackData.get('mediaSourceId') or None
 		self.playbackType = str(self.playbackData['playbackType'])
 		self.audioOnlyTranscode = bool(self.playbackData.get('audioOnlyTranscode'))
 		self.connectionType = str(self.playbackData['connectionType'])
@@ -1613,6 +1657,18 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	def handleProgress(self, EOF=False):
 		printl("", self, "S")
 
+		# this playback is over, whatever is found out below: its progress
+		# report still waiting to leave is thrown away and none is taken after
+		# this. Here, and not next to the stop report - there are ways out of
+		# this function that send no stop report at all
+		library, playback = self.plexInstance, self.transcodingSession
+		sessionReports.close(playback)
+
+		# ... and the next title of a list starts out not paused: left set, its
+		# service start would pass for the end of a pause and report a progress
+		# ahead of its own start report
+		self.reportedPaused = False
+
 		try:
 			# decoder when it knows, our own clock in transcoded HLS. Reading
 			# the decoder blindly used to leave currentTime negative here (the
@@ -1654,13 +1710,15 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 				resumeMs = int(self.resumeStamp * 1000)
 				if resumeMs > positionMs:
 					positionMs = resumeMs
-			itemId = self.id
-			fireAndForget(lambda: self.plexInstance.reportStopped(itemId, positionMs))
+			# queued behind whatever report is on its way, so the server gets
+			# them in this order; what they say is read here (see play())
+			itemId, sourceId = self.id, self.mediaSourceId
+			sessionReports.send(lambda: library.reportStopped(itemId, positionMs, sourceId, playback))
 
 			# at (or past) 95% -> mark the item watched
 			if progress >= 95:
 				printl("Over 95% complete, marking watched", self, "I")
-				fireAndForget(lambda: self.plexInstance.markWatched(itemId))
+				sessionReports.send(lambda: library.markWatched(itemId))
 
 		except:
 			printl("no progress data maybe playback never started, returning ...", self, "D")
@@ -1686,8 +1744,11 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	def stopTranscoding(self):
 		printl("", self, "S")
 
-		# sent while leaving playback: no answer needed, never block on it
-		fireAndForget(lambda: self.plexInstance.stopEncoding())
+		# sent while leaving playback: no answer needed, never block on it.
+		# After the stop report, and for THIS playback: by the time it leaves
+		# the library may hold the session of the next title
+		library, playback = self.plexInstance, self.transcodingSession
+		sessionReports.send(lambda: library.stopEncoding(playback))
 
 		printl("", self, "C")
 
@@ -1767,9 +1828,9 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 				# periodic progress report doubles as the session keepalive.
 				positionMs = currentTime * 1000
 				isPaused = (self.seekstate == self.SEEK_STATE_PAUSE)
-				itemId = self.id
+				library, itemId, sourceId, playback = self.plexInstance, self.id, self.mediaSourceId, self.transcodingSession
 				printl("progress %s secs of %s @ %s%% (paused=%s)" % (currentTime, totalTime, progress, isPaused), self, "D")
-				fireAndForget(lambda: self.plexInstance.reportProgress(itemId, positionMs, isPaused))
+				sessionReports.sendProgress(playback, lambda: library.reportProgress(itemId, positionMs, isPaused, sourceId, playback))
 
 			except Exception as e:
 				printl("exception: " + str(e), self, "E")

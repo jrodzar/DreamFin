@@ -1975,34 +1975,43 @@ class EmbyLibrary(object):
 		answer = self.getJson(self.getContentUrl(path), myType="POST", body=json.dumps(body))
 		return answer is not None
 
-	def reportPlaybackStart(self, itemId, positionMs=0, isPaused=False, mediaSourceId=None):
+	# The player hands these to a queue (SessionReports) and they run a moment
+	# later, on its worker. By then this object may already be preparing the
+	# NEXT title - playLibraryMedia() mints a new g_playSessionId, a new
+	# g_currentMediaSourceId - so the player names the playback it means:
+	# left to the g_ values, the stop report of one title could leave with
+	# the session of the next. The g_ values remain the fallback.
+
+	def reportPlaybackStart(self, itemId, positionMs=0, isPaused=False, mediaSourceId=None, playSessionId=None, transcoding=None):
+		if transcoding is None:
+			transcoding = self.g_transcode == "true" or self.g_audioOnlyTranscode
 		body = {
 			"ItemId": jsonToStr(itemId),
 			"MediaSourceId": mediaSourceId or self.g_currentMediaSourceId or jsonToStr(itemId),
-			"PlaySessionId": self.g_playSessionId,
+			"PlaySessionId": playSessionId or self.g_playSessionId,
 			"PositionTicks": msToTicks(positionMs),
 			"IsPaused": bool(isPaused),
 			"CanSeek": True,
-			"PlayMethod": "Transcode" if (self.g_transcode == "true" or self.g_audioOnlyTranscode) else "DirectStream",
+			"PlayMethod": "Transcode" if transcoding else "DirectStream",
 		}
 		return self._postJson("/Sessions/Playing", body)
 
-	def reportProgress(self, itemId, positionMs, isPaused=False, mediaSourceId=None):
+	def reportProgress(self, itemId, positionMs, isPaused=False, mediaSourceId=None, playSessionId=None):
 		body = {
 			"ItemId": jsonToStr(itemId),
 			"MediaSourceId": mediaSourceId or self.g_currentMediaSourceId or jsonToStr(itemId),
-			"PlaySessionId": self.g_playSessionId,
+			"PlaySessionId": playSessionId or self.g_playSessionId,
 			"PositionTicks": msToTicks(positionMs),
 			"IsPaused": bool(isPaused),
 			"CanSeek": True,
 		}
 		return self._postJson("/Sessions/Playing/Progress", body)
 
-	def reportStopped(self, itemId, positionMs, mediaSourceId=None):
+	def reportStopped(self, itemId, positionMs, mediaSourceId=None, playSessionId=None):
 		body = {
 			"ItemId": jsonToStr(itemId),
 			"MediaSourceId": mediaSourceId or self.g_currentMediaSourceId or jsonToStr(itemId),
-			"PlaySessionId": self.g_playSessionId,
+			"PlaySessionId": playSessionId or self.g_playSessionId,
 			"PositionTicks": msToTicks(positionMs),
 		}
 		return self._postJson("/Sessions/Playing/Stopped", body)
@@ -2318,9 +2327,10 @@ class EmbyLibrary(object):
 			chosen = copies[0] if copies else urls[0]
 		return self.appendTokenToUrl(chosen)
 
-	def stopEncoding(self):
-		"""Tear down the active transcode session (best effort)."""
-		path = "/Videos/ActiveEncodings?DeviceId=%s&PlaySessionId=%s" % (self.g_sessionID, self.g_playSessionId)
+	def stopEncoding(self, playSessionId=None):
+		"""Tear down the transcode of that playback - of the one being
+		prepared or played when none is named (best effort)."""
+		path = "/Videos/ActiveEncodings?DeviceId=%s&PlaySessionId=%s" % (self.g_sessionID, playSessionId or self.g_playSessionId)
 		self.getJson(self.getContentUrl(path), myType="DELETE")
 		return True
 

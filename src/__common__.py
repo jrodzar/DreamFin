@@ -245,6 +245,126 @@ def fireAndForget(work):
 #===============================================================================
 
 
+class SessionReports(object):
+	"""The reports that tell the server how a playback is going - started,
+	progress, stopped, tear the encode down - sent one at a time, in the
+	order they were handed in.
+
+	Each of them used to leave on a thread of its own (fireAndForget), and
+	nothing kept two of them in order. Measured on a box, 2026-12-12: a
+	progress report handed in 3 s before the stop reached the server 8 ms
+	AFTER the stop report. The server took it for a playback starting again,
+	kept a session nobody was watching and, when that one timed out a minute
+	later, stored the resume point a minute too far in.
+
+	One worker thread at a time empties the queue and ends when nothing is
+	left, so none sits waiting between two playbacks - and the caller never
+	waits: these are still requests whose answer nobody needs.
+
+	A progress report carries the key of its playback. The newest one takes
+	the place of an older one still waiting (a slow server is not owed a
+	backlog), and close() of that playback throws the waiting one away and
+	refuses any that comes later: after the stop there is no progress.
+
+	The work handed in runs LATER, on the worker: whatever it says - which
+	title, which playback - has to be read when it is handed in, not when it
+	runs. By then the library may be busy with the next title.
+	"""
+
+	CLOSED_KEPT = 8  # playbacks whose late progress is still refused
+
+	def __init__(self):
+		self._lock = threading.Lock()
+		self._queue = deque()
+		self._working = False
+		self._waiting = {}  # playback -> its progress entry still in the queue
+		self._closed = deque(maxlen=self.CLOSED_KEPT)
+
+	def send(self, work):
+		"""Queue a report that has to go out, after all those before it."""
+		with self._lock:
+			self._queue.append([None, work])
+			self._wake()
+
+	def sendProgress(self, playback, work):
+		"""Queue a progress report of that playback. False when it is not
+		going to be sent, because the playback has been closed."""
+		if playback is None:
+			self.send(work)
+			return True
+
+		with self._lock:
+			if playback in self._closed:
+				return False
+
+			waiting = self._waiting.get(playback)
+			if waiting is not None:
+				# same place in the queue, newer position
+				waiting[1] = work
+				return True
+
+			entry = [playback, work]
+			self._waiting[playback] = entry
+			self._queue.append(entry)
+			self._wake()
+
+		return True
+
+	def close(self, playback):
+		"""That playback is over: forget its progress report still waiting,
+		refuse the ones to come. The one being sent right now is not undone -
+		it left first, and whatever is queued next goes out after it."""
+		if playback is None:
+			return
+
+		with self._lock:
+			if playback not in self._closed:
+				self._closed.append(playback)
+
+			waiting = self._waiting.pop(playback, None)
+			if waiting is not None:
+				self._queue = deque(entry for entry in self._queue if entry is not waiting)
+
+	def _wake(self):
+		# the lock is held
+		if self._working:
+			return
+
+		self._working = True
+		thread = threading.Thread(target=self._work)
+		thread.daemon = True
+		try:
+			thread.start()
+		except Exception as e:
+			# no thread to be had: the queue keeps what it has, and the next
+			# report handed in tries again
+			self._working = False
+			printl2("no worker for the session reports: " + str(e), "__common__::SessionReports", "W")
+
+	def _work(self):
+		while True:
+			with self._lock:
+				if not self._queue:
+					self._working = False
+					return
+
+				playback, work = self._queue.popleft()
+				if playback is not None:
+					self._waiting.pop(playback, None)
+
+			try:
+				work()
+			except Exception as e:
+				printl2("session report failed: " + str(e), "__common__::SessionReports", "W")
+
+
+sessionReports = SessionReports()
+
+#===============================================================================
+#
+#===============================================================================
+
+
 def getVersion():
 	return str(version)
 
