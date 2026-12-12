@@ -8,7 +8,7 @@ client for Enigma2 — with the Plex backend replaced by an Emby/Jellyfin one,
 reusing the mature DreamPlex user interface almost unchanged.
 
 Runs on **both** OpenATV 6.4 (Python 2.7) and OpenATV 6.5+ / 7.x / **8.0**
-(Python 3) — tested on 6.4, 7.0, 7.6 and 8.0-beta.
+(Python 3) — tested on 6.4, 7.0, 7.6 and 8.0.1.
 
 The plugin installs alongside DreamPlex — it is a separate package
 (`enigma2-plugin-extensions-dreamfin`) with its own settings, skins and menu
@@ -57,19 +57,22 @@ What it does
 Installation
 ------------
 
-Build the package (any OS — only Python is needed, no cross-toolchain):
+Download the IPK of the
+[latest release](https://github.com/jrodzar/DreamFin/releases/latest), or
+build it yourself (any OS — only Python is needed, no cross-toolchain; the
+package lands in `dist/`):
 
     py -3 tools/build_ipk.py        # Windows
     python3 tools/build_ipk.py      # Linux/macOS
 
-Copy the resulting IPK to the receiver and install it there:
+Copy the IPK to the receiver and install it there:
 
-    scp dist/enigma2-plugin-extensions-dreamfin_*.ipk root@<box-ip>:/tmp/
+    scp enigma2-plugin-extensions-dreamfin_*.ipk root@<box-ip>:/tmp/
     ssh root@<box-ip>
     opkg install /tmp/enigma2-plugin-extensions-dreamfin_*.ipk
 
 Then restart the Enigma2 GUI. Works on OpenATV 6.4 (Python 2.7) and
-OpenATV 6.5 through 8.0 (Python 3.9–3.14). The plugin needs the `six` module,
+OpenATV 6.5 through 8.0.1 (Python 3.9–3.14). The plugin needs the `six` module,
 which both image generations ship by default; if it is ever missing:
 `opkg install python-six` (6.4) or `opkg install python3-six` (6.5+).
 
@@ -121,7 +124,7 @@ Emby/Jellyfin backend answers the requests:
 
     py -3 -m unittest discover -s tests          # Python 3
     <py27>/python -m unittest discover -s tests  # Python 2.7 portable
-    py -3 tools/run_checks.py                     # byte-compile + py2 gate + skin-path lint
+    py -3 tools/run_checks.py                     # byte-compile + py2 gate + skin-path lint + line endings
     py -3 tools/build_ipk.py                      # build the IPK into dist/
 
 Both suites are expected green on Python 3 and Python 2.7 before every commit.
