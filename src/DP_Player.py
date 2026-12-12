@@ -1185,9 +1185,14 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		if paused != self.reportedPaused:
 			self.reportedPaused = paused
 
-			# now, not at the next tick up to five seconds away
 			if self.timelineWatcher is not None:
+				# now, not at the next tick up to five seconds away ...
 				self.updateTimeline()
+
+				# ... and the next one a whole tick after this. Started rather
+				# than left alone: bufferEmpty() stops this timer too, and the
+				# end of a pause has always set it going again
+				self.timelineWatcher.start(TIMELINE_TICK_MS, False)
 
 	#===========================================================================
 	#
@@ -1884,12 +1889,21 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		not a fallback for one exotic case - it is what carries the position
 		wherever the decoder stays quiet. When the decoder IS valid it wins, and
 		the clock is resynced to it so both stay together.
+
+		Second zero is not an answer. Paused, and for the first moments after
+		a pause, the decoder of the same box answers (0, 0) for a plain file
+		played over HTTP: "valid, at the very beginning" (OpenATV 7.6.0,
+		measured 2026-12-12). Believed, every report of a pause said position
+		0, the clock was set back to 0 with it, and a stop while paused sent no
+		stop report at all - handleProgress() takes 0 for "never started". The
+		clock, stopped by the pause where playback was, knows better. In the
+		first second of a file it says 0 by itself.
 		"""
 		try:
 			position = self.getPlayPosition()
 			if position[0] == 0:
 				seconds = int(position[1] / 90000)
-				if seconds >= 0:
+				if seconds > 0:
 					if self.playbackClock is not None:
 						self.playbackClock.syncTo(seconds)
 					return seconds

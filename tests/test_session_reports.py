@@ -57,6 +57,7 @@ REPORTS = ("reportPlaybackStart", "reportProgress", "reportStopped", "stopEncodi
 HANDLERS = (
 	"handleProgress", "stopTranscoding", "leavePlayerConfirmed", "updateTimeline",
 	"getPlaybackPosition", "pauseService", "unPauseService", "onSeekStateChanged",
+	"bufferEmpty", "bufferFull",
 )
 
 WAIT = 10    # seconds a test waits for something that has to happen
@@ -314,6 +315,10 @@ def _compile_player(namespace):
 	classes = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "DP_Player"]
 	if not classes:
 		raise AssertionError("class DP_Player not found in DP_Player.py")
+	# the tick the handlers start the ticker with: the module's own
+	for node in tree.body:
+		if isinstance(node, ast.Assign) and len(node.targets) == 1 and getattr(node.targets[0], "id", None) == "TIMELINE_TICK_MS":
+			namespace["TIMELINE_TICK_MS"] = ast.literal_eval(node.value)
 	found, attributes = {}, {}
 	for node in classes[0].body:
 		if isinstance(node, ast.FunctionDef) and node.name in HANDLERS:
@@ -447,6 +452,7 @@ class PlayerCase(ServerCase):
 			"config": _Anything(),
 		}
 		handlers, attributes = _compile_player(namespace)
+		self.namespace = namespace
 		members = dict(attributes)
 		members.update(handlers)
 		members.update({
@@ -477,6 +483,10 @@ class PlayerCase(ServerCase):
 
 	def later(self, seconds):
 		self.wall.now += seconds
+
+	def player_tick(self):
+		"""The interval the player's own code starts its ticker with."""
+		return self.namespace["TIMELINE_TICK_MS"]
 
 	def the_player_moves_on_to_the_next_title(self):
 		self.the_library_moves_on_to_the_next_title()
@@ -654,8 +664,47 @@ class TestAPause(PlayerCase):
 		self.player.onSeekStateChanged((0, 8, 0, ">> 8x"))     # winding by jumps
 
 		self.assertEqual(self.reports.handed, [])
+		self.assertEqual(self.player.timelineWatcher.started, [], "winding by jumps would keep pushing the next tick away")
 		self.later(30)
 		self.assertEqual(self.player.getPlaybackPosition(), 630)
+
+	def test_a_ticker_the_buffer_stopped_is_set_going_again_by_a_pause(self):
+		# bufferEmpty() stops the ticker and only a buffer filled to the brim
+		# starts it again - which never comes on an HLS stream. The other way
+		# back has always been a pause, in or out
+		tick = (self.player_tick(), False)
+		self.player.bufferEmpty()
+		self.assertEqual(self.player.timelineWatcher.stopped, 1)
+
+		self.player.pauseService()
+
+		self.assertEqual(self.player.timelineWatcher.started, [tick], "a paused playback nobody reports is dropped by the server")
+
+		self.player.bufferEmpty()
+		self.player.unPauseService()
+
+		self.assertEqual(self.player.timelineWatcher.started, [tick, tick])
+
+	def test_a_pause_ended_without_unPauseService_sets_the_ticker_going_too(self):
+		tick = (self.player_tick(), False)
+		self.player.pauseService()
+		self.player.bufferEmpty()
+
+		self.player.resumeAsBeforeThePause()
+
+		self.assertEqual(self.player.timelineWatcher.started, [tick, tick])
+
+	def test_the_report_of_a_pause_leaves_before_the_ticker_is_set_going(self):
+		# the tick after a pause comes a whole interval after its report, not
+		# on top of it
+		order = []
+		handIn = self.reports.sendProgress
+		self.reports.sendProgress = lambda playback, work: order.append("report") or handIn(playback, work)
+		self.player.timelineWatcher.start = lambda ms, singleShot=False: order.append("ticker")
+
+		self.player.pauseService()
+
+		self.assertEqual(order, ["report", "ticker"])
 
 	def test_the_next_title_of_a_list_does_not_start_with_the_end_of_a_pause(self):
 		# next/previous pressed while paused: the service of the new title
@@ -681,6 +730,90 @@ class TestAPause(PlayerCase):
 		self.assertEqual(self.reports.handed, [])
 		self.later(30)
 		self.assertEqual(self.player.getPlaybackPosition(), 600)
+
+
+class TestADecoderThatAnswersZero(PlayerCase):
+	"""A plain file over HTTP on the SF8008 (OpenATV 7.6.0, measured
+	2026-12-12): the decoder knows the position while playing, and answers
+	(0, 0) - valid, second zero - while paused and for the first moments
+	after."""
+
+	def setUp(self):
+		PlayerCase.setUp(self)
+		self.player.playbackType = "0"
+		self.decoder = (0, 640 * 90000)
+		type(self.player).getPlayPosition = lambda player: self.decoder
+
+	def heard(self):
+		self.reports.deliver()
+		return self.said()
+
+	def the_decoder_says(self, seconds):
+		self.decoder = (0, seconds * 90000)
+
+	def paused_three_seconds_after_the_tick_at_640(self):
+		self.player.updateTimeline()
+		self.later(3)
+		self.the_decoder_says(0)
+		self.player.pauseService()
+
+	def test_a_decoder_that_knows_is_believed_and_the_clock_follows_it(self):
+		self.player.updateTimeline()
+		self.assertEqual(self.heard(), [("progress", "playback-A", 640, "playing")])
+
+		self.decoder = (-1, 0)
+		self.later(10)
+		self.assertEqual(self.player.getPlaybackPosition(), 650)
+
+	def test_a_pause_is_reported_where_playback_was(self):
+		self.paused_three_seconds_after_the_tick_at_640()
+
+		self.assertEqual(self.heard()[-1], ("progress", "playback-A", 643, "paused"))
+		self.later(60)
+		self.player.updateTimeline()
+		self.assertEqual(self.heard()[-1], ("progress", "playback-A", 643, "paused"))
+
+	def test_a_stop_while_paused_is_reported_and_keeps_the_position(self):
+		self.paused_three_seconds_after_the_tick_at_640()
+		self.later(60)
+
+		self.player.leavePlayerConfirmed(True)
+
+		self.assertEqual(self.heard()[-1], ("stopped", "playback-A", 643))
+
+	def test_the_first_moments_after_a_pause_are_the_clock_s(self):
+		self.paused_three_seconds_after_the_tick_at_640()
+		self.later(60)
+
+		self.player.unPauseService()
+
+		self.assertEqual(self.heard()[-1], ("progress", "playback-A", 643, "playing"))
+		self.later(3)
+		self.player.updateTimeline()
+		self.assertEqual(self.heard()[-1], ("progress", "playback-A", 646, "playing"))
+
+		# the image picks playback up at the key frame before the pause, and
+		# the decoder says so once it has a picture again
+		self.the_decoder_says(632)
+		self.later(5)
+		self.player.updateTimeline()
+		self.assertEqual(self.heard()[-1], ("progress", "playback-A", 632, "playing"))
+
+	def test_a_resume_point_not_reached_yet_is_not_set_back_to_zero(self):
+		# the clock starts at the resume point; the decoder is at second zero
+		# until the resume seek has run
+		self.player.playbackClock.start(3000)
+		self.the_decoder_says(0)
+
+		self.player.updateTimeline()
+
+		self.assertEqual(self.heard(), [("progress", "playback-A", 3000, "playing")])
+
+	def test_the_first_second_of_a_file_is_second_zero(self):
+		self.player.playbackClock.start(0)
+		self.the_decoder_says(0)
+
+		self.assertEqual(self.player.getPlaybackPosition(), 0)
 
 
 class TestTheWiring(unittest.TestCase):

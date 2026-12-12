@@ -194,6 +194,18 @@ class TestPlaySessionId(TranscodeTestCase):
 		self.assertNotEqual(first, second)
 		self.assertNotEqual(second, third)
 
+	def test_a_trailer_is_a_playback_of_its_own(self):
+		# the player queues its reports per playback and takes no more progress
+		# for one that is closed: a trailer riding on the id of the title played
+		# before it would never be reported
+		self.lib.playLibraryMedia(MOVIE_ID, "http://ignored")
+		title = self.lib.g_playSessionId
+		self.lib.streams = None
+		trailer = self.lib.playLibraryMedia(MOVIE_ID, "http://ignored", isExtraData=True)
+
+		self.assertNotEqual(self.lib.g_playSessionId, title)
+		self.assertEqual(trailer["transcodingSession"], self.lib.g_playSessionId)
+
 	def test_the_device_id_survives_a_playback(self):
 		device = self.lib.g_sessionID
 		self.lib.playLibraryMedia(MOVIE_ID, "http://ignored")
