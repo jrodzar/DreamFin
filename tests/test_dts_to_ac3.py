@@ -209,6 +209,12 @@ class TestTheRequest(DtsTestCase):
 		self.assertEqual(q.get("AudioBitrate"), ["640000"])
 		self.assertEqual(q.get("SegmentContainer"), ["ts"])
 
+	def test_interlaced_video_may_be_copied_too(self):
+		# Emby re-encodes interlaced video (a 1080i TV recording) unless the
+		# request says it may copy it; Jellyfin ignores the parameter
+		q = self.assertConverts(self.play(dts_title("h264")))
+		self.assertEqual(q.get("AllowInterlacedVideoStreamCopy"), ["true"])
+
 	def test_an_h264_title_names_h264(self):
 		q = self.assertConverts(self.play(dts_title("h264")))
 		self.assertEqual(q.get("VideoCodec"), ["h264"])

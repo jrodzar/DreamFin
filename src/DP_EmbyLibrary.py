@@ -2243,6 +2243,12 @@ class EmbyLibrary(object):
 		servers copy the video (measured on Emby 4.10 and Jellyfin, SDR, HDR10
 		and HLG up to 4K, 2026-12-12). No size, no video bitrate and - above
 		all - no subtitle index: any of those turns the copy into a re-encode.
+
+		Interlaced video is the one thing Emby does not copy unless it is told
+		it may: asked like this without AllowInterlacedVideoStreamCopy, Emby
+		4.10 deinterlaced and re-encoded a 1080i H.264 title - a TV recording.
+		Jellyfin copies it either way and ignores the parameter (measured
+		2026-12-12).
 		"""
 		printl("myId: " + str(myId), self, "S")
 
@@ -2253,6 +2259,7 @@ class EmbyLibrary(object):
 			("PlaySessionId", self.g_playSessionId),
 			("VideoCodec", videoCodec),
 			("AllowVideoStreamCopy", "true"),
+			("AllowInterlacedVideoStreamCopy", "true"),
 			("AudioCodec", "ac3"),
 			("AllowAudioStreamCopy", "false"),
 			("AudioStreamIndex", audioIndex),
