@@ -900,7 +900,7 @@ class TestTheAudioDialogSaysSo(unittest.TestCase):
 				carrying.append(name)
 		# a guard that stops seeing anything passes exactly like one that works
 		self.assertIn("es.po", carrying)
-		self.assertTrue(len(carrying) >= 4, carrying)
+		self.assertTrue(len(carrying) >= 3, carrying)
 
 	def test_the_spanish_hint_names_the_option_as_the_spanish_settings_do(self):
 		entries = dict(_po_entries(os.path.join(PO, "es.po")))

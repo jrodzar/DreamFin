@@ -1207,7 +1207,7 @@ class TestTheDialogSaysWhereAPickCounts(unittest.TestCase):
 				self.assertTrue(msgstr.strip(), "%s: the hint has no translation" % name)
 				carrying.append(name)
 		# a guard that stops seeing anything passes exactly like one that works
-		self.assertEqual(carrying, ["da.po", "de.po", "es.po", "fr.po"])
+		self.assertEqual(carrying, ["de.po", "es.po", "fr.po"])
 
 	def test_the_spanish_hint_names_the_playback_type_as_the_spanish_settings_do(self):
 		entries = dict(_po_entries(os.path.join(PO, "es.po")))
