@@ -2548,12 +2548,38 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 	#===========================================================================
 	#
 	#===========================================================================
+	def choiceBoxHeading(self, text):
+		"""What to hand a ChoiceBox so that the window is headed with text,
+		where this image's ChoiceBox takes a heading of its own.
+
+		OpenATV up to 7.2 heads the window with its own "Choice Box" unless
+		told otherwise - in Spanish that image words it "Elige receptor" - and
+		puts the first line of the title underneath. From 7.6 on the first line
+		of the title is the heading and this is passed over. An image whose
+		ChoiceBox knows no such argument gets none."""
+		try:
+			code = ChoiceBox.__init__.__code__
+			if "windowTitle" in code.co_varnames[:code.co_argcount]:
+				return {"windowTitle": text}
+		except Exception:
+			pass
+		return {}
+
+	#===========================================================================
+	#
+	#===========================================================================
 	def displaySubtitleMenu(self):
 		printl("", self, "S")
 
 		self.getSubtitleList()
 
+		backend = Singleton().getBackendInstance()
 		functionList = []
+
+		# the way back: a pick stays with its title until another one is made,
+		# and this row - no track behind it - makes the library forget it
+		functionList.append((_("No subtitles"), self.media_id, "", None, self.server, None, ""))
+		picked = None
 
 		for item in self.subtitlesList:
 			languageText = item.get('language')
@@ -2582,15 +2608,17 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 			languageCode = item.get('languageCode', "")
 			part_id = item.get('partid', "")
 
+			if picked is None and backend.isPickedSubtitle(sub_id, part_id):
+				picked = len(functionList)
+
 			functionList.append((name, self.media_id, languageCode, sub_id, self.server, part_id, selected))
 
-		selection = 0
-		for i in range(len(functionList)):
-			if functionList[i][6] == "1":
-				selection = i
-				break
+		# the cursor starts on what is picked for this title: a track, or the
+		# first row when none is. It used to start on the track the file marks
+		# as its default one, which a pick taken back then looked ignored by
+		selection = picked if picked is not None else 0
 
-		self.session.openWithCallback(self.displaySubtitleMenuCallback, ChoiceBox, title=_("Subtitle Functions\n\nPlease take note that switching the subtitles here will take only effect if you use direct local or transcoding!"), list=functionList, selection=selection)
+		self.session.openWithCallback(self.displaySubtitleMenuCallback, ChoiceBox, title=_("Subtitle Functions\n\nPlease take note that switching the subtitles here will take only effect if you enable transcoding, or pick a text subtitle (not a picture one like PGS) with the 'Streamed' playback type!"), list=functionList, selection=selection, **self.choiceBoxHeading(_("Subtitles")))
 
 		printl("", self, "C")
 
@@ -2629,7 +2657,7 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 				selection = i
 				break
 
-		self.session.openWithCallback(self.displayAudioMenuCallback, ChoiceBox, title=_("Audio Functions\n\nPlease take note that switching the language here will take only effect if you enable transcoding, or pick a DTS track with 'Convert DTS audio to AC3' turned on!"), list=functionList, selection=selection)
+		self.session.openWithCallback(self.displayAudioMenuCallback, ChoiceBox, title=_("Audio Functions\n\nPlease take note that switching the language here will take only effect if you enable transcoding, or pick a DTS track with 'Convert DTS audio to AC3' turned on!"), list=functionList, selection=selection, **self.choiceBoxHeading(_("Audio tracks")))
 
 		printl("", self, "C")
 

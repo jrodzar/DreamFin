@@ -1326,11 +1326,20 @@ msgstr "Studio:"
 msgid ""
 "Subtitle Functions\n"
 "\n"
-"Please take note that switching the subtitles here will take only effect if you use direct local or transcoding!"
+"Please take note that switching the subtitles here will take only effect if you enable transcoding, or pick a text subtitle (not a picture one like PGS) with the 'Streamed' playback type!"
 msgstr ""
 "Fonctions sous-titres\n"
 "\n"
-"Notez que changer de sous-titres ici n’aura effet que si vous regardez en local ou en transcodage!"
+"Notez que changer de sous-titres ici n’aura effet que si vous activez le transcodage, ou si vous choisissez un sous-titre texte (pas un sous-titre image comme PGS) avec le type de lecture 'Streamed'!"
+
+msgid "No subtitles"
+msgstr "Aucun sous-titre"
+
+msgid "Subtitles"
+msgstr "Sous-titres"
+
+msgid "Audio tracks"
+msgstr "Pistes audio"
 
 #: ../src/DP_Server.py:483
 msgid "Subtitle Settings "

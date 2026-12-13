@@ -12,6 +12,7 @@ Works on Python 2.7 and Python 3.x.
 
 import json
 import threading
+import time
 
 try:
 	from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -96,6 +97,8 @@ class _Handler(BaseHTTPRequestHandler):
 			self._respond(200, "application/json;charset=utf-8", _encode_json(payload))
 
 		elif rtype == "raw":
+			if route.get("delay"):
+				time.sleep(route["delay"])
 			self._respond(200, route["content_type"], _encode(route["body"]))
 
 		elif rtype == "redirect":
@@ -218,8 +221,9 @@ class MockEmby(object):
 		honouring the StartIndex/Limit query parameters."""
 		self._register(path, {"type": "paged", "items": list(items), "extra": extra or {}}, push=False)
 
-	def add_raw(self, path, content_type, body):
-		self._register(path, {"type": "raw", "content_type": content_type, "body": body}, push=False)
+	def add_raw(self, path, content_type, body, delay=None):
+		"""delay: seconds the server lets pass before it answers."""
+		self._register(path, {"type": "raw", "content_type": content_type, "body": body, "delay": delay}, push=False)
 
 	def add_redirect(self, path, location, status=302):
 		self._register(path, {"type": "redirect", "status": status, "location": location}, push=False)

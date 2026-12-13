@@ -8,7 +8,7 @@ client for Enigma2 — with the Plex backend replaced by an Emby/Jellyfin one,
 reusing the mature DreamPlex user interface almost unchanged.
 
 Runs on **both** OpenATV 6.4 (Python 2.7) and OpenATV 6.5+ / 7.x / **8.0**
-(Python 3) — tested on 6.4, 7.0, 7.6 and 8.0.1.
+(Python 3) — tested on 6.4, 7.0, 7.2, 7.6 and 8.0.1.
 
 The plugin installs alongside DreamPlex — it is a separate package
 (`enigma2-plugin-extensions-dreamfin`) with its own settings, skins and menu
@@ -47,6 +47,19 @@ What it does
   For receivers that play no sound on DTS tracks, a per-server option
   (*Convert DTS audio to AC3*, Streamed playback) has the server convert
   just that track and copy the video untouched.
+  In *Streamed* playback a text subtitle picked in the subtitle dialog
+  (SubRip, ASS, ...) is handed to the receiver's player as a subtitle file of
+  its own, so it shows without transcoding. Picture subtitles (PGS, VobSub)
+  still need *Transcoded* playback, which burns them into the video, and a
+  title whose DTS sound is being converted plays without the picked subtitle.
+  Known limit on OpenATV 8.0.1: after a jump in the film the text of such a
+  subtitle file can stay away for a while - the next line after one jump,
+  40 seconds or more after two jumps close together (as far as it was
+  watched). The image's own media player does the same with the same file and
+  no plugin; a subtitle track inside the file, switched on in the receiver's
+  own subtitle menu, kept showing after a jump there. On 7.6 the text was
+  there after a single jump; nothing more about jumps was tried on the older
+  images.
 * **Watch state that round-trips.** Playback position is reported back to the
   server and the *resume* point comes back the next time you open the item;
   watched / unwatched toggles sync both ways; a library refresh is available

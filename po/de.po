@@ -868,11 +868,20 @@ msgstr "Medien Funktionen"
 msgid ""
 "Subtitle Functions\n"
 "\n"
-"Please take note that switching the subtitles here will take only effect if you enable transcoding!"
+"Please take note that switching the subtitles here will take only effect if you enable transcoding, or pick a text subtitle (not a picture one like PGS) with the 'Streamed' playback type!"
 msgstr ""
-"Sbutitle Funktionen\n"
+"Untertitel Funktionen\n"
 "\n"
-"Bitte beachten Sie, dass die Änderung nur aktiv wird wenn als Abspielmodus transkodieren verwenden!"
+"Bitte beachten Sie, dass die Änderung nur aktiv wird wenn als Abspielmodus transkodieren verwenden, oder wenn Sie im Abspielmodus 'Streamed' einen Text-Untertitel wählen (keinen Bild-Untertitel wie PGS)!"
+
+msgid "No subtitles"
+msgstr "Keine Untertitel"
+
+msgid "Subtitles"
+msgstr "Untertitel"
+
+msgid "Audio tracks"
+msgstr "Tonspuren"
 
 #: /hdd/workspaces/DreamPlex/src/DP_View.py:2106
 msgid ""

@@ -852,18 +852,6 @@ msgstr "Iniciar actualización de la Biblioteca"
 msgid "Media Functions"
 msgstr "Funciones de Medios"
 
-#: /hdd/workspaces/DreamPlex/src/DP_View.py:2067
-msgid ""
-"Subtitle Functions\n"
-"\n"
-"Please take note that switching the subtitles here will take only effect if "
-"you enable transcoding!"
-msgstr ""
-"Opciones de subtitulos\n"
-"\n"
-"Tome nota que cambiando los subtitulos tendrán efecto si habilita "
-"transcodificación!"
-
 #: /hdd/workspaces/DreamPlex/src/DP_View.py:2106
 msgid ""
 "Audio Functions\n"
@@ -1800,8 +1788,17 @@ msgstr "Úselo para abrir el plugin directamente en el menú principal."
 msgid "X-Plex-Token used to authenticate against this server. Overrides local authentication and plex.tv tokens."
 msgstr "Token X-Plex para autenticarse en este servidor. Prevalece sobre la autenticación local y los tokens de plex.tv."
 
-msgid "Subtitle Functions\n\nPlease take note that switching the subtitles here will take only effect if you use direct local or transcoding!"
-msgstr "Funciones de Subtítulos\n\n¡Recuerde que cambiar los subtítulos aquí solo tiene efecto con local directo o transcodificación!"
+msgid "Subtitle Functions\n\nPlease take note that switching the subtitles here will take only effect if you enable transcoding, or pick a text subtitle (not a picture one like PGS) with the 'Streamed' playback type!"
+msgstr "Funciones de Subtítulos\n\n¡Recuerde que cambiar los subtítulos aquí solo tiene efecto si habilita la transcodificación, o si elige un subtítulo de texto (no uno de imagen, como PGS) con el tipo de reproducción 'Emitido'!"
+
+msgid "No subtitles"
+msgstr "Sin subtítulos"
+
+msgid "Subtitles"
+msgstr "Subtítulos"
+
+msgid "Audio tracks"
+msgstr "Pistas de audio"
 
 #=== DreamFin (Emby/Jellyfin) specific strings ===
 msgid " > API key (optional)"

@@ -79,6 +79,12 @@ TIMELINE_TICK_MS = 5000
 # whether it really copies the video, and how many times while it does not say
 COPY_GUARD_MS = 6000
 COPY_GUARD_TRIES = 3
+# a subtitle handed to the image as a file of its own: how long into the
+# playback it is looked for among the tracks, and how often and how many
+# times again while the image has no track list yet
+EXTERNAL_SUBTITLE_FIRST_MS = 5000
+EXTERNAL_SUBTITLE_RETRY_MS = 3000
+EXTERNAL_SUBTITLE_TRIES = 10
 
 
 #===============================================================================
@@ -183,6 +189,9 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	audioOnlyTranscode = False
 	copyGuard = None
 	copyGuardTries = 0
+	externalSubtitle = False
+	externalSubtitleTimer = None
+	externalSubtitleTries = 0
 
 	#mh
 	mhSeekHack = 0
@@ -790,25 +799,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			if self.audioOnlyTranscode:
 				self.startCopyGuard()
 
-		#mh
-		sesd = self.plexInstance.getSelectedEmbeddedSubtitleData()
-		printl("mh: g_SelectedEmbeddedSubtitleData=" + str(sesd), self, "D")
-		if sesd != None:
-			self.subtitleData = sesd
-
-		printl("mh: subtitleData=" + str(self.subtitleData), self, "D")
-
-		if self.subtitleData is not None:
-			if self.subtitleData["id"] != -1:
-				printl("mh: subtitleData.id=" + str(self.subtitleData["id"]), self, "D")
-				printl("starting subtitleWatcher ...")
-				self.startSubtitleWatcher()
-			#mh
-			else:
-				self.disableSubtitleNow()
-		#mh
-		else:
-			self.disableSubtitleNow()
+		self.startSubtitles()
 
 		printl("mh: playbackType=" + str(self.playbackType), self, "D")
 
@@ -824,6 +815,41 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 
 		else:
 			self["bufferslider"].setValue(1)
+
+		printl("", self, "C")
+
+	#===========================================================================
+	# what happens to the subtitles as a title starts
+	#===========================================================================
+	def startSubtitles(self):
+		printl("", self, "S")
+
+		#mh
+		sesd = self.plexInstance.getSelectedEmbeddedSubtitleData()
+		printl("mh: g_SelectedEmbeddedSubtitleData=" + str(sesd), self, "D")
+		if sesd != None:
+			self.subtitleData = sesd
+
+		printl("mh: subtitleData=" + str(self.subtitleData), self, "D")
+
+		self.stopExternalSubtitleCheck()
+		if self.externalSubtitle:
+			# the address carries the subtitle picked for this title as a
+			# file: nothing is switched off here - some images switch it on
+			# by themselves - and a little later it is looked for
+			self.startExternalSubtitleCheck()
+
+		elif self.subtitleData is not None:
+			if self.subtitleData["id"] != -1:
+				printl("mh: subtitleData.id=" + str(self.subtitleData["id"]), self, "D")
+				printl("starting subtitleWatcher ...")
+				self.startSubtitleWatcher()
+			#mh
+			else:
+				self.disableSubtitleNow()
+		#mh
+		else:
+			self.disableSubtitleNow()
 
 		printl("", self, "C")
 
@@ -1021,6 +1047,81 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			global SUBTITLES_CONTENT
 			SUBTITLES_ENABLED = False
 			SUBTITLES_CONTENT = None
+
+		printl("", self, "C")
+
+	#===========================================================================
+	# A subtitle handed to the image as a file of its own (the address carries
+	# it behind "&suburi="). The image lists it as its FIRST text track.
+	# OpenATV 6.4 and 7.2 switch it on by themselves and 8.0 does on the marker
+	# in the address - switched on by hand there, the text came and went; 7.6
+	# lists it and leaves it off (2026-12-12, with the image's own player).
+	# So: a few seconds in, look, and switch it on unless it already is. A
+	# track that is on is never touched again.
+	#===========================================================================
+	def startExternalSubtitleCheck(self):
+		printl("", self, "S")
+
+		self.stopExternalSubtitleCheck()
+		self.externalSubtitleTries = EXTERNAL_SUBTITLE_TRIES
+		self.externalSubtitleTimer = eTimer()
+		self.externalSubtitleTimer.callback.append(self.checkExternalSubtitle)
+		self.externalSubtitleTimer.start(EXTERNAL_SUBTITLE_FIRST_MS, True)
+
+		printl("", self, "C")
+
+	#===========================================================================
+	#
+	#===========================================================================
+	def stopExternalSubtitleCheck(self):
+		printl("", self, "S")
+
+		if self.externalSubtitleTimer is not None:
+			self.externalSubtitleTimer.stop()
+			self.externalSubtitleTimer = None
+
+		printl("", self, "C")
+
+	#===========================================================================
+	#
+	#===========================================================================
+	def checkExternalSubtitle(self):
+		printl("", self, "S")
+
+		if self.externalSubtitleTimer is None:
+			# the player is gone, or on a title without one
+			printl("", self, "C")
+			return
+
+		track = None
+		try:
+			subtitles = self.getCurrentServiceSubtitle()
+			for row in (subtitles and subtitles.getSubtitleList()) or []:
+				# (2 = a text track of the stream, its number, kind, -, language)
+				if row[0] == 2 and row[1] == 0:
+					track = row
+					break
+		except Exception as e:
+			printl("external subtitle, track list: " + str(e), self, "D")
+
+		if track is None:
+			# no track list yet
+			self.externalSubtitleTries -= 1
+			if self.externalSubtitleTries > 0:
+				self.externalSubtitleTimer.start(EXTERNAL_SUBTITLE_RETRY_MS, True)
+			else:
+				printl("the image lists no subtitle track: the file was not taken", self, "W")
+				self.externalSubtitleTimer = None
+			printl("", self, "C")
+			return
+
+		self.externalSubtitleTimer = None
+		selected = getattr(self, "selected_subtitle", None)
+		if selected and tuple(selected)[:2] == (2, 0):
+			printl("the image has the subtitle file on already", self, "D")
+		else:
+			printl("switching the subtitle file on", self, "I")
+			self.enableSubtitleNow(track)
 
 		printl("", self, "C")
 
@@ -1246,6 +1347,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		self.mediaSourceId = self.playbackData.get('mediaSourceId') or None
 		self.playbackType = str(self.playbackData['playbackType'])
 		self.audioOnlyTranscode = bool(self.playbackData.get('audioOnlyTranscode'))
+		self.externalSubtitle = bool(self.playbackData.get('externalSubtitle'))
 		self.connectionType = str(self.playbackData['connectionType'])
 		self.universalTranscoder = self.playbackData['universalTranscoder']
 		self.localAuth = self.playbackData['localAuth']
@@ -1613,6 +1715,10 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		if self.copyGuard is not None:
 			self.copyGuard.stop()
 			self.copyGuard = None
+
+		if self.externalSubtitleTimer is not None:
+			self.externalSubtitleTimer.stop()
+			self.externalSubtitleTimer = None
 
 		# we stop playback here
 		self.session.nav.stopService()

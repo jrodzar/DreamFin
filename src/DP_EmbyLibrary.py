@@ -138,6 +138,22 @@ TICKS_PER_MS = 10000
 # in there as well (measured 2026-12-12), and no box reads those out of a TS.
 DTS_CODECS = ("dts",)
 COPYABLE_VIDEO_CODECS = ("h264", "hevc")
+# subtitle tracks that are text: the server hands any of them over as a
+# SubRip file (/Videos/<id>/<source>/Subtitles/<Index>/Stream.srt), whatever
+# they are in the file - ASS included, which OpenATV 7.6 and 8.0 no longer
+# list for a title played from an address. Both servers flag them with
+# IsTextSubtitleStream; the names are for a server that would not.
+TEXT_SUBTITLE_CODECS = ("subrip", "srt", "ass", "ssa", "webvtt", "vtt", "mov_text", "text")
+# OpenATV 8.0 reads this out of the address and switches that text track on
+# from the start (0 = the file handed over). Older images do not know it:
+# it stays in the address of the video, which the server serves all the same
+# (seen on 7.2 and 7.6)
+EXTERNAL_SUBTITLE_MARKER = "&e2subtitletrack=0"
+# How long the server is waited for when it is asked, before the player is,
+# whether it hands the subtitle file over. The first time a track is asked for
+# the server reads it out of the film (10 s for a 7 GB one, measured): no
+# answer in this time is not taken for a no
+SUBTITLE_CHECK_TIMEOUT = 8
 
 
 def ticksToMs(ticks):
@@ -292,18 +308,24 @@ class EmbyLibrary(object):
 	#===============================================================================
 	#
 	#===============================================================================
-	def doRequest(self, url, myType="GET", extraHeaders=None, body=None, timeout=None):
+	def doRequest(self, url, myType="GET", extraHeaders=None, body=None, timeout=None, anonymous=False, attempts=None):
 		"""Fetch url and return the payload bytes, or False on any error.
 
 		Follows up to MAX_REDIRECTS redirects, retries the connection
 		once on socket-level errors, never verifies TLS (local boxes
 		have no CA store for private servers) and stores the last HTTP
-		status in self.lastStatus for the 401 re-auth path.
+		status in self.lastStatus for the 401 re-auth path (None when
+		the server gave no answer at all).
+
+		anonymous leaves the token out - the way the image's player asks
+		for what it is handed; attempts overrides how many times the
+		connection is tried.
 		"""
 		printl("", self, "S")
 		printl("url: " + str(url), self, "D")
 
 		requestTimeout = timeout or REQUEST_TIMEOUT
+		connectAttempts = attempts or CONNECT_ATTEMPTS
 		currentUrl = url
 		redirectsLeft = MAX_REDIRECTS
 		self.lastStatus = None
@@ -321,13 +343,13 @@ class EmbyLibrary(object):
 
 				conn = None
 				data = None
-				for attempt in range(1, CONNECT_ATTEMPTS + 1):
+				for attempt in range(1, connectAttempts + 1):
 					if currentUrl.startswith("https"):
 						conn = HTTPSConnection(server, timeout=requestTimeout, context=ssl._create_unverified_context())
 					else:
 						conn = HTTPConnection(server, timeout=requestTimeout)
 
-					headers = self.buildAuthHeaders()
+					headers = self.buildAuthHeaders(withToken=not anonymous)
 					if body is not None:
 						headers["Content-Type"] = "application/json"
 					if extraHeaders:
@@ -338,12 +360,12 @@ class EmbyLibrary(object):
 						data = conn.getresponse()
 						break
 					except (socket.timeout, socket.error) as msg:
-						printl("attempt %d/%d failed: %s" % (attempt, CONNECT_ATTEMPTS, str(msg)), self, "W")
+						printl("attempt %d/%d failed: %s" % (attempt, connectAttempts, str(msg)), self, "W")
 						try:
 							conn.close()
 						except Exception:
 							pass
-						if attempt >= CONNECT_ATTEMPTS:
+						if attempt >= connectAttempts:
 							raise
 
 				status = int(data.status)
@@ -1928,6 +1950,7 @@ class EmbyLibrary(object):
 		# unless this is a streamed title whose DTS track the server is asked
 		# to convert, which is an HLS stream too (its video copied)
 		audioOnly = None
+		externalSubtitle = False
 		if self.g_transcode == "true" and not isExtraData:
 			playUrl = self.transcode(myId, url)
 		else:
@@ -1936,6 +1959,13 @@ class EmbyLibrary(object):
 				playUrl = self.audioOnlyTranscode(myId, audioOnly)
 			else:
 				playUrl = self.appendTokenToUrl(url)
+				# the original file, and a text subtitle picked for it: the
+				# player gets the track as a file of its own
+				subtitleIndex = self._externalSubtitlePlan(isExtraData)
+				if subtitleIndex is not None:
+					withSubtitle = self.withExternalSubtitle(playUrl, myId, subtitleIndex)
+					externalSubtitle = withSubtitle != playUrl
+					playUrl = withSubtitle
 		# decided again for every playback: the title before this one must not
 		# leave its answer behind
 		self.g_audioOnlyTranscode = audioOnly is not None
@@ -1951,6 +1981,8 @@ class EmbyLibrary(object):
 			# as in transcoded playback
 			"playbackType": "1" if self.g_audioOnlyTranscode else self.serverConfig_playbackType,
 			"audioOnlyTranscode": self.g_audioOnlyTranscode,
+			# the address carries a subtitle file: the player switches it on
+			"externalSubtitle": externalSubtitle,
 			"connectionType": self.serverConfig_connectionType,
 			"localAuth": False,
 			"transcodingSession": self.g_playSessionId,
@@ -2216,6 +2248,75 @@ class EmbyLibrary(object):
 				return stream
 		return audio[0] if audio else None
 
+	def _externalSubtitlePlan(self, isExtraData=False):
+		"""Index, in the version about to play, of the TEXT subtitle track
+		picked for this title in the subtitle dialog - the one the player can
+		be handed as a file of its own - else None: nothing picked, another
+		title's pick, a track this version does not have, a picture track
+		(PGS, VobSub: those only exist burnt into a transcode), an extra, or
+		a playback that is not Streamed."""
+		if isExtraData or self.g_stream != "1":
+			return None
+		source = self._playingSource()
+		if source is None:
+			return None
+		wanted = self._chosenIndex(self.g_subtitleChoice)
+		if wanted is None:
+			return None
+		for stream in self._streamsOf(source, "Subtitle"):
+			if jsonToStr(stream.get("Index")) != wanted:
+				continue
+			isText = stream.get("IsTextSubtitleStream")
+			if isText is None:
+				isText = jsonToStr(stream.get("Codec")).lower() in TEXT_SUBTITLE_CODECS
+			return wanted if isText else None
+		return None
+
+	def withExternalSubtitle(self, playUrl, myId, subtitleIndex):
+		"""playUrl with that subtitle track handed over as a SubRip file.
+
+		The image's player takes everything after "&suburi=" as the address
+		of the subtitle, so it goes LAST, and reads the kind of file from how
+		that address ends, so it ends in ".srt" - no token after it: both
+		servers serve the file without one (measured on Emby 4.10 and
+		Jellyfin, embedded and side-car tracks, ASS and SubRip, 2026-12-12).
+		Only for an address with a query, so the marker lands in it, and
+		only for a file the server does hand over (see _subtitleFileAnswers)."""
+		if not playUrl or not playUrl.startswith("http") or "?" not in playUrl or "&suburi=" in playUrl:
+			return playUrl
+		subtitlePath = "/Videos/%s/%s/Subtitles/%s/Stream.srt" % (
+			jsonToStr(myId), self.g_currentMediaSourceId or jsonToStr(myId), subtitleIndex)
+		subtitleUrl = self.getContentUrl(subtitlePath)
+		if not self._subtitleFileAnswers(subtitleUrl):
+			return playUrl
+		return "%s%s&suburi=%s" % (playUrl, EXTERNAL_SUBTITLE_MARKER, subtitleUrl)
+
+	def _subtitleFileAnswers(self, subtitleUrl):
+		"""Whether the server hands that subtitle file over, asked the way
+		the player will ask for it: without a token.
+
+		No, when it answers with an error or with nothing in the file (Emby:
+		200 and an empty body for a track that is not there). Handed such an
+		address the image plays the film all the same, but what was seen on
+		screen then was the film's own default text track, not the one picked
+		(OpenATV 7.0) - so the title plays without a subtitle file instead.
+
+		No answer in time is NOT a no: the first request for a track makes
+		the server read it out of the film, which takes as long as the film
+		is big. The player gets its own go at it, and by then the server has
+		the track ready or nearly."""
+		payload = self.doRequest(subtitleUrl, timeout=SUBTITLE_CHECK_TIMEOUT, anonymous=True, attempts=1)
+		if payload is False:
+			if self.lastStatus is None:
+				printl("the subtitle file did not answer in time: handed over all the same", self, "W")
+				return True
+			printl("the server refuses the subtitle file (HTTP %s): playing without it" % str(self.lastStatus), self, "W")
+			return False
+		if not payload.strip():
+			printl("the subtitle file is empty: playing without it", self, "W")
+			return False
+		return True
+
 	def _audioOnlyPlan(self, isExtraData=False):
 		"""(video codec, audio stream Index) when this playback is to be
 		served with its video copied and its DTS track converted, else None:
@@ -2415,6 +2516,12 @@ class EmbyLibrary(object):
 	def setSubtitleById(self, server=None, stream_id=None, part_id=None):
 		"""Remember the subtitle track the dialog picked, for this title only."""
 		self.g_subtitleChoice = self._choiceFor(stream_id, part_id)
+
+	def isPickedSubtitle(self, stream_id=None, part_id=None):
+		"""Whether that row of the subtitle dialog is the track picked right
+		now for its title (the pick of another title is not)."""
+		choice = self._choiceFor(stream_id, part_id)
+		return choice is not None and choice == self.g_subtitleChoice
 
 	def getSelectedEmbeddedSubtitleData(self):
 		return None
