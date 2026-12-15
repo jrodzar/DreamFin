@@ -57,6 +57,10 @@ DIRECT = "http://ignored/Videos/%s/stream.mkv?Static=true"
 ONE_VARIANT = ("#EXTM3U\n"
 	"#EXT-X-STREAM-INF:BANDWIDTH=640000\n"
 	"main.m3u8?VideoCodec=hevc&AllowVideoStreamCopy=true&v=copy\n")
+# Emby, MPEG-2 source: one stream, and no CODECS attribute on it
+MPEG2_MASTER = ("#EXTM3U\n"
+	"#EXT-X-STREAM-INF:BANDWIDTH=640000\n"
+	"main.m3u8?VideoCodec=mpeg2video&AllowVideoStreamCopy=true&v=copy\n")
 # Jellyfin, HDR source: the stream that was asked for, then its SDR fall-backs
 HDR_MASTER = ("#EXTM3U\n"
 	"#EXT-X-STREAM-INF:BANDWIDTH=640000,VIDEO-RANGE=HLG,CODECS=\"hvc1.2.4.L150.B0,ac-3\"\n"
@@ -352,13 +356,38 @@ class TestWhichTrack(DtsTestCase):
 
 class TestWhichVideo(DtsTestCase):
 
-	def test_only_h264_and_hevc_are_asked_for(self):
-		self.assertEqual(sorted(COPYABLE_VIDEO_CODECS), ["h264", "hevc"])
+	def test_the_codecs_asked_for_are_the_ones_a_ts_carries(self):
+		# widening this list is a decision: each name in it has to be one both
+		# servers copy into MPEG-TS segments and a box plays from there
+		self.assertEqual(sorted(COPYABLE_VIDEO_CODECS), ["h264", "hevc", "mpeg2video"])
+
+	def test_an_mpeg2_title_names_mpeg2video(self):
+		# the name both servers give MPEG-2 video in MediaStreams
+		q = self.assertConverts(self.play(dts_title("mpeg2video")))
+		self.assertEqual(q.get("VideoCodec"), ["mpeg2video"])
+		self.assertEqual(q.get("AllowVideoStreamCopy"), ["true"])
+		self.assertEqual(q.get("AudioCodec"), ["ac3"])
+		self.assertEqual(q.get("SegmentContainer"), ["ts"])
+
+	def test_an_mpeg2_title_is_the_one_that_needs_the_interlaced_copy(self):
+		# asked without it, Emby answers HTTP 500 for interlaced MPEG-2: it
+		# has no MPEG-2 encoder to fall back on (measured 2026-12-12)
+		q = self.assertConverts(self.play(dts_title("mpeg2video")))
+		self.assertEqual(q.get("AllowInterlacedVideoStreamCopy"), ["true"])
+
+	def test_a_playlist_that_names_no_codecs_is_played_all_the_same(self):
+		# Emby's master playlist for MPEG-2 video carries no CODECS attribute
+		self.master(MPEG2_MASTER)
+		playerData = self.play(dts_title("mpeg2video"))
+
+		self.assertIn("v=copy", playerData["playUrl"])
+		self.assertIn("/Videos/%s/main.m3u8" % MOVIE_ID, playerData["playUrl"])
+		self.assertTrue(playerData["audioOnlyTranscode"])
 
 	def test_video_no_box_reads_out_of_a_ts_plays_the_original_file(self):
-		# Emby answers "copied" for av1, vp9 and mpeg4 too; mpeg2video and vc1
-		# were never measured
-		for codec in ("av1", "vp9", "mpeg4", "mpeg2video", "vc1"):
+		# Emby answers "copied" for av1, vp9 and mpeg4 too; vc1 was never
+		# measured: there is no file to measure it with
+		for codec in ("av1", "vp9", "mpeg4", "vc1"):
 			self.mock.reset_requests()
 			self.assertPlaysTheOriginalFile(self.play(dts_title(codec)))
 

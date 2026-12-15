@@ -1137,7 +1137,7 @@ class TestTheWindowIsHeadedByThePlugin(SubtitleTestCase):
 	def test_the_headings_are_translated_where_the_plugin_has_translations_of_its_own(self):
 		"""Left to the image's catalogue, a heading is how "Elige receptor"
 		got on the screen."""
-		for name in ("es.po", "de.po", "fr.po"):
+		for name in ("es.po", "de.po", "fr.po", "cs.po"):
 			entries = dict(_po_entries(os.path.join(PO, name)))
 			for heading in (HEADING, AUDIO_HEADING):
 				self.assertIn(heading, entries, name)

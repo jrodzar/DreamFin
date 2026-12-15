@@ -134,10 +134,13 @@ TICKS_PER_MS = 10000
 
 # "Convert DTS audio to AC3" (per server, Streamed playback): the track the
 # box cannot play, and the video codecs worth asking the server to copy into
-# the MPEG-TS segments of the stream. Emby says it "copies" av1, vp9 and mpeg4
-# in there as well (measured 2026-12-12), and no box reads those out of a TS.
+# the MPEG-TS segments of the stream: the ones a TS carries as its own stream
+# types and both servers copy there (mpeg2video too, interlaced included once
+# Emby is told it may - see audioOnlyTranscode). Emby says it "copies" av1,
+# vp9 and mpeg4 in there as well (measured 2026-12-12), and no box reads those
+# out of a TS.
 DTS_CODECS = ("dts",)
-COPYABLE_VIDEO_CODECS = ("h264", "hevc")
+COPYABLE_VIDEO_CODECS = ("h264", "hevc", "mpeg2video")
 # subtitle tracks that are text: the server hands any of them over as a
 # SubRip file (/Videos/<id>/<source>/Subtitles/<Index>/Stream.srt), whatever
 # they are in the file - ASS included, which OpenATV 7.6 and 8.0 no longer

@@ -1057,3 +1057,9 @@ msgstr "1920x1080, 20mbps"
 #: e:\Development\GitHub\DreamPlex\src/__init__.py:294
 msgid "TV Shows"
 msgstr "TV Seriály"
+
+msgid "Subtitles"
+msgstr "Titulky"
+
+msgid "Audio tracks"
+msgstr "Zvukové stopy"
