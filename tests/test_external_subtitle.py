@@ -180,8 +180,11 @@ class TestATextTrackPicked(SubtitleTestCase):
 		self.serve(detail)
 		self.pick_subtitle(detail, "Catalan (SUBRIP)")
 		video, subtitle = self.play(detail)["playUrl"].split("&suburi=")
+		# both names the servers read it under (tests/test_token_in_addresses.py)
 		self.assertIn("api_key=", video)
-		self.assertNotIn("api_key", subtitle)
+		self.assertIn("ApiKey=", video)
+		self.assertNotIn("api_key", subtitle.lower())
+		self.assertNotIn("apikey", subtitle.lower())
 		self.assertNotIn("?", subtitle)
 
 	def test_the_marker_comes_before_the_subtitle_address(self):

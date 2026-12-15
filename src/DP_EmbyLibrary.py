@@ -132,6 +132,15 @@ FORMER_UNI_QUALITY_HEVC_TOP = 9
 # ticks are 100 ns units: 10**4 ticks per millisecond
 TICKS_PER_MS = 10000
 
+# The session token inside an address, for whoever cannot send headers: the
+# box's media player and the image downloader. Emby reads api_key. A Jellyfin
+# with legacy authorization switched off - what Jellyfin 12 ships with -
+# answers 401 to that name and reads ApiKey; the playlists of a transcode ask
+# for it, so the screen stayed black there. Each server ignores the name it
+# does not know and copies both into the playlists it writes (measured on
+# Emby 4.10 and Jellyfin 12.4, 2026-12-15): an address carries the two.
+TOKEN_QUERY_NAMES = ("api_key", "ApiKey")
+
 # "Convert DTS audio to AC3" (per server, Streamed playback): the track the
 # box cannot play, and the video codecs worth asking the server to copy into
 # the MPEG-TS segments of the stream: the ones a TS carries as its own stream
@@ -1438,7 +1447,7 @@ class EmbyLibrary(object):
 		if tag:
 			params.append("tag=" + jsonToStr(tag))
 		if self.g_accessToken:
-			params.append("api_key=" + self.g_accessToken)
+			params.append(self._tokenQuery())
 		url += "?" + "&".join(params) if params else "?"
 		url += IMAGE_SIZE_PLACEHOLDER
 		return url
@@ -1712,13 +1721,31 @@ class EmbyLibrary(object):
 	# phase 4; here every path plays the direct stream URL.
 	#===============================================================================
 
+	def _tokenQuery(self, url=""):
+		"""The token as query parameters, under each of TOKEN_QUERY_NAMES that
+		url does not carry yet: '' when it has them all, or with no token.
+		A name counts as carried whatever its case, which is how the servers
+		read them, so that none is ever sent twice - the playlist a server
+		writes already repeats the ones it was asked with."""
+		if not self.g_accessToken:
+			return ""
+		carried = set()
+		if "?" in url:
+			for pair in url.split("?", 1)[1].split("&"):
+				carried.add(pair.split("=", 1)[0].lower())
+		return "&".join("%s=%s" % (name, self.g_accessToken)
+						for name in TOKEN_QUERY_NAMES if name.lower() not in carried)
+
 	def appendTokenToUrl(self, url):
-		"""Media players cannot send auth headers, so the token travels as
-		api_key inside the playback/theme URLs themselves."""
-		if not url or not self.g_accessToken or "api_key=" in url:
+		"""Media players cannot send auth headers, so the token travels
+		inside the playback/theme URLs themselves (see TOKEN_QUERY_NAMES)."""
+		if not url:
+			return url
+		token = self._tokenQuery(url)
+		if not token:
 			return url
 		separator = "&" if "?" in url else "?"
-		return url + separator + "api_key=" + self.g_accessToken
+		return url + separator + token
 
 	#===============================================================================
 	#
@@ -2079,7 +2106,7 @@ class EmbyLibrary(object):
 		return self._detailUrl(itemId)
 
 	def getThemeUrl(self, itemId):
-		"""Series theme song stream URL (with api_key), or '' if none."""
+		"""Series theme song stream URL (with the token), or '' if none."""
 		answer = self.getJson(self.getContentUrl("/Items/%s/ThemeSongs" % jsonToStr(itemId)))
 		items = self._itemsFromAnswer(answer) or []
 		if not items:
@@ -2180,7 +2207,7 @@ class EmbyLibrary(object):
 
 		Default: HLS master.m3u8 (SegmentContainer=ts, SubtitleMethod=Encode);
 		the master playlist is prefetched so the server spins up the session,
-		its last non-comment line absolutized and given an api_key, with the
+		its last non-comment line absolutized and given the token, with the
 		master URL itself as the fallback (hlsdemux resolves it). When the
 		server entry asks for a progressive stream, hand over /stream.ts.
 
@@ -2403,7 +2430,7 @@ class EmbyLibrary(object):
 
 	def _prefetchMasterPlaylist(self, masterUrl, preferVideoCopy=False):
 		"""GET the master playlist so the server starts the encode, then hand
-		the player the media playlist it points at (absolutized, with api_key).
+		the player the media playlist it points at (absolutized, with the token).
 		Falls back to the master URL itself on any hiccup.
 
 		Which one, when it lists several: the last - unless preferVideoCopy.
@@ -2544,7 +2571,7 @@ class EmbyLibrary(object):
 	#
 	#===============================================================================
 	def get_hTokenForServer(self, server=None):
-		"""Image/download auth travels as api_key inside the URLs the
+		"""Image/download auth travels as query parameters inside the URLs the
 		backend hands out, so no extra header is needed."""
 		return {}
 
