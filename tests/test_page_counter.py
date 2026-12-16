@@ -15,6 +15,7 @@ walking the list here, row by row, not from a formula like the one under test.
 from __future__ import absolute_import
 
 import ast
+import math
 import os
 import sys
 import unittest
@@ -35,7 +36,9 @@ def _method(name):
 					module = ast.Module(body=[node], type_ignores=[])
 				else:
 					module = ast.Module(body=[node])
-				scope = {"printl": lambda *args, **kwargs: None}
+				# math: the old code used it, and has to fail here for its
+				# count, not for a missing name
+				scope = {"printl": lambda *args, **kwargs: None, "math": math}
 				exec(compile(module, VIEW, "exec"), scope)
 				return scope[name]
 	raise AssertionError("DP_View.%s not found" % name)
