@@ -166,6 +166,11 @@ EXTERNAL_SUBTITLE_MARKER = "&e2subtitletrack=0"
 # the server reads it out of the film (10 s for a 7 GB one, measured): no
 # answer in this time is not taken for a no
 SUBTITLE_CHECK_TIMEOUT = 8
+# ... and when it is asked, while a title plays, for what the player was
+# handed (see streamRefusal); how much of a playlist is read to find its
+# first entry
+STREAM_CHECK_TIMEOUT = 8
+STREAM_CHECK_PLAYLIST_BYTES = 262144
 
 
 def ticksToMs(ticks):
@@ -2422,6 +2427,104 @@ class EmbyLibrary(object):
 			direct = (session.get("TranscodingInfo") or {}).get("IsVideoDirect")
 			if direct is True or direct is False:
 				return direct
+		return None
+
+	def _answerToThePlayer(self, url, bodyBytes=0):
+		"""(status, body) of what the server answers to url, asked the way the
+		image's player asks for it: the address and nothing else - no token and
+		no client header. body holds up to bodyBytes of a successful answer; the
+		rest is never read (a segment or a film is megabytes). (None, b"") when
+		there was no answer: unreachable, too slow, a redirect to nowhere.
+
+		Runs in a worker thread: it keeps nothing on the instance (doRequest
+		leaves lastStatus and lastError there, for the main loop to read)."""
+		currentUrl = url
+		try:
+			for _hop in range(MAX_REDIRECTS + 1):
+				parsed = urlparse(currentUrl)
+				urlPath = parsed.path or "/"
+				if parsed.query:
+					urlPath += "?" + parsed.query
+				if currentUrl.startswith("https"):
+					conn = HTTPSConnection(parsed.netloc, timeout=STREAM_CHECK_TIMEOUT, context=ssl._create_unverified_context())
+				else:
+					conn = HTTPConnection(parsed.netloc, timeout=STREAM_CHECK_TIMEOUT)
+				try:
+					conn.request("GET", urlPath)
+					answer = conn.getresponse()
+					status = int(answer.status)
+					if status in (301, 302, 303, 307, 308):
+						location = answer.getheader("Location")
+						if not location:
+							break
+						currentUrl = urljoin(currentUrl, location)
+						continue
+					body = b""
+					if bodyBytes and status < 400:
+						body = answer.read(bodyBytes)
+					return status, body
+				finally:
+					conn.close()
+		except Exception as ex:
+			printl("no answer to the player's request: %s" % type(ex).__name__, self, "D")
+		return None, b""
+
+	def streamRefusal(self, playUrl):
+		"""What the server makes of the address the player was handed, asked as
+		the player asks (see _answerToThePlayer):
+
+		- the HTTP status, when the server answers the address, the playlist it
+		  leads to or that playlist's first segment with an error (400 and up).
+		  Handed such an address the image's player shows a black screen and
+		  says nothing (seen with 401 and with 500, OpenATV 6.4 to 8.0);
+		- False, when all of that is served;
+		- None, when the server did not say: no answer in time, or an answer
+		  that cannot be read as a playlist. Never a refusal - a slow server is
+		  not one that refuses.
+
+		Of a segment or a file only the status line is read. The first segment
+		is the one asked for: it is the one every player starts with, so the
+		server has it already or is making it right now.
+		(Asked of Emby 4.10 in a playback whose player never fetched it, this
+		request ends the running conversion and starts one from the beginning:
+		measured 2026-12-15 with a made-up player that went straight to the
+		middle. A player that starts at the start never gets there.)
+
+		A playlist, and a file served as it is, cost the server nothing. What
+		it converts is another matter on Jellyfin: it keeps one conversion per
+		User-Agent, so a segment asked for here would start a second ffmpeg
+		next to the player's (measured on 12.4, 2026-12-15) - there the
+		playlist is as far as this goes. Emby hands this request the segment
+		the player's own conversion wrote (measured on 4.10, also after a
+		jump)."""
+		if not playUrl or not playUrl.startswith("http"):
+			return None
+		# the player takes what follows this for the address of a subtitle file
+		url = playUrl.split("&suburi=", 1)[0]
+		convertedToo = self.g_serverType == "emby"
+		for level in range(3):  # a master playlist, a media playlist, a segment
+			parsed = urlparse(url)
+			isPlaylist = parsed.path.lower().endswith(".m3u8")
+			if not (isPlaylist or convertedToo or "static=true" in parsed.query.lower()):
+				# served as far as it was asked - or, the address itself, not asked
+				return False if level else None
+			status, body = self._answerToThePlayer(url, STREAM_CHECK_PLAYLIST_BYTES if isPlaylist else 0)
+			if status is None:
+				return None
+			if status >= 400:
+				return status
+			if not isPlaylist:
+				return False
+			entry = None
+			if body.startswith(b"#EXTM3U"):
+				for raw in body.decode("utf-8", "replace").splitlines():
+					line = raw.strip()
+					if line and not line.startswith("#"):
+						entry = line
+						break
+			if entry is None:
+				return None
+			url = urljoin(url, entry)
 		return None
 
 	@staticmethod

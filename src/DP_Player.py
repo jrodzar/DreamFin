@@ -79,6 +79,13 @@ TIMELINE_TICK_MS = 5000
 # whether it really copies the video, and how many times while it does not say
 COPY_GUARD_MS = 6000
 COPY_GUARD_TRIES = 3
+# any stream handed to the image's player: how long into the playback the
+# server is asked, the way the player asks, whether it serves it; how many
+# times again while it gives no answer; and how many refusals in a row stop
+# the playback - a single one could be a hiccup the player gets over
+STREAM_GUARD_MS = 4000
+STREAM_GUARD_TRIES = 3
+STREAM_GUARD_REFUSALS = 2
 # a subtitle handed to the image as a file of its own: how long into the
 # playback it is looked for among the tracks, and how often and how many
 # times again while the image has no track list yet
@@ -189,6 +196,11 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	audioOnlyTranscode = False
 	copyGuard = None
 	copyGuardTries = 0
+	streamGuard = None
+	streamGuardTries = 0
+	streamGuardRefusals = 0
+	streamRefused = False
+	positionBeforeMs = 0
 	externalSubtitle = False
 	externalSubtitleTimer = None
 	externalSubtitleTries = 0
@@ -798,6 +810,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			sessionReports.send(lambda: library.reportPlaybackStart(itemId, startMs, False, sourceId, playback, transcoding))
 			if self.audioOnlyTranscode:
 				self.startCopyGuard()
+			self.startStreamGuard()
 
 		self.startSubtitles()
 
@@ -1233,6 +1246,94 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		printl("", self, "C")
 
 	#===========================================================================
+	# Any stream handed to the image's player. When the server answers the
+	# player with an error - a token it does not take, a title it cannot
+	# prepare - the image shows a black screen and says nothing, and no event
+	# reaches us (seen with 401 and with 500, OpenATV 6.4 to 8.0). So, a few
+	# seconds in, the server is asked for the same address the same way, and
+	# an error it gives twice running stops the playback with a message. Only
+	# an answer from the server does that: a server that is slow or silent, a
+	# decoder that shows nothing, are not for this guard to judge. A
+	# single-shot timer and a worker thread, as above.
+	#===========================================================================
+	def startStreamGuard(self):
+		printl("", self, "S")
+
+		if self.streamGuard is not None:
+			self.streamGuard.stop()
+			self.streamGuard = None
+		self.streamRefused = False
+		self.streamGuardTries = STREAM_GUARD_TRIES
+		self.streamGuardRefusals = 0
+		if str(self.url)[:4] == "http":
+			self.streamGuard = eTimer()
+			self.streamGuard.callback.append(self.checkStream)
+			self.streamGuard.start(STREAM_GUARD_MS, True)
+
+		printl("", self, "C")
+
+	#===========================================================================
+	#
+	#===========================================================================
+	def checkStream(self):
+		printl("", self, "S")
+
+		playback, url = self.transcodingSession, self.url
+		runInThread(lambda: self.plexInstance.streamRefusal(url),
+			lambda status, error: self.onStreamChecked(playback, status, error))
+
+		printl("", self, "C")
+
+	#===========================================================================
+	#
+	#===========================================================================
+	def onStreamChecked(self, playback, status, error):
+		"""status: the HTTP error the server gives the player for this stream
+		(400 and up), False (it serves it) or None - it did not say. Only the
+		first, STREAM_GUARD_REFUSALS times in a row, stops anything."""
+		printl("status: %s, error: %s" % (status, error), self, "S")
+
+		if self.streamGuard is None or playback != self.transcodingSession:
+			# the player is gone, or already on another title
+			printl("", self, "C")
+			return
+
+		refused = False
+		if error is None and status is not None and status is not False:
+			try:
+				refused = int(status) >= 400
+			except (TypeError, ValueError):
+				pass
+
+		if refused:
+			self.streamGuardRefusals += 1
+			if self.streamGuardRefusals < STREAM_GUARD_REFUSALS:
+				self.streamGuard.start(STREAM_GUARD_MS, True)
+			elif not self.execing:
+				# one of our dialogs is on top, and a screen cannot close
+				# under it: come back when it is gone
+				self.streamGuardRefusals -= 1
+				self.streamGuard.start(STREAM_GUARD_MS, True)
+			else:
+				printl("the server answers the player with HTTP %s: stopping" % str(status), self, "W")
+				self.streamRefused = True
+				Notifications.AddNotification(MessageBox, _("The server answered with an error (HTTP %s) instead of the video, so playback was stopped.\nTry another playback type for this server.") % str(status), type=MessageBox.TYPE_INFO, timeout=20)
+				self.leavePlayer()
+
+		elif status is False and error is None:
+			# served: nothing left to ask about this playback
+			self.streamGuard.stop()
+			self.streamGuard = None
+
+		else:
+			self.streamGuardRefusals = 0
+			self.streamGuardTries -= 1
+			if self.streamGuardTries > 0:
+				self.streamGuard.start(STREAM_GUARD_MS, True)
+
+		printl("", self, "C")
+
+	#===========================================================================
 	#
 	#===========================================================================
 	def pauseService(self):
@@ -1339,6 +1440,8 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 
 		# go through the data out of the function call
 		self.resumeStamp = int(self.playbackData['resumeStamp']) / 1000  # plex stores seconds * 1000
+		# where the server has this title for this user, before this playback
+		self.positionBeforeMs = int(self.playbackData['resumeStamp'])
 		self.server = str(self.playbackData['server'])
 		self.id = str(self.playbackData['id'])
 		self.multiUserServer = self.playbackData['multiUserServer']
@@ -1716,6 +1819,10 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			self.copyGuard.stop()
 			self.copyGuard = None
 
+		if self.streamGuard is not None:
+			self.streamGuard.stop()
+			self.streamGuard = None
+
 		if self.externalSubtitleTimer is not None:
 			self.externalSubtitleTimer.stop()
 			self.externalSubtitleTimer = None
@@ -1821,13 +1928,18 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 				resumeMs = int(self.resumeStamp * 1000)
 				if resumeMs > positionMs:
 					positionMs = resumeMs
+			# the server refused this stream and none of it was shown (see
+			# onStreamChecked), while our clock counted all the same: the title
+			# keeps the position it came with
+			if self.streamRefused:
+				positionMs = self.positionBeforeMs
 			# queued behind whatever report is on its way, so the server gets
 			# them in this order; what they say is read here (see play())
 			itemId, sourceId = self.id, self.mediaSourceId
 			sessionReports.send(lambda: library.reportStopped(itemId, positionMs, sourceId, playback))
 
 			# at (or past) 95% -> mark the item watched
-			if progress >= 95:
+			if progress >= 95 and not self.streamRefused:
 				printl("Over 95% complete, marking watched", self, "I")
 				sessionReports.send(lambda: library.markWatched(itemId))
 

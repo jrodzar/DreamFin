@@ -115,6 +115,18 @@ class _Handler(BaseHTTPRequestHandler):
 		elif rtype == "error":
 			self._respond(route["status"], "text/plain", _encode(route.get("body", "error")))
 
+		elif rtype == "stalled":
+			# the status line and the headers of a big answer, and then nothing
+			# of its body until the test lets go: a client that waits for the
+			# body sits here, one that only reads the status does not
+			self.send_response(200)
+			self.send_header("Content-Type", route["content_type"])
+			self.send_header("Content-Length", str(route["length"]))
+			self.end_headers()
+			self.wfile.flush()
+			route["release"].wait(route["hold"])
+			self.close_connection = True
+
 		else:
 			self._respond(500, "text/plain", b"bad route")
 
@@ -224,6 +236,13 @@ class MockEmby(object):
 	def add_raw(self, path, content_type, body, delay=None):
 		"""delay: seconds the server lets pass before it answers."""
 		self._register(path, {"type": "raw", "content_type": content_type, "body": body, "delay": delay}, push=False)
+
+	def add_stalled(self, path, content_type, length, hold=15):
+		"""The headers of a length-byte answer whose body does not come for
+		hold seconds. -> the Event that lets it go (set it when done)."""
+		release = threading.Event()
+		self._register(path, {"type": "stalled", "content_type": content_type, "length": length, "release": release, "hold": hold}, push=False)
+		return release
 
 	def add_redirect(self, path, location, status=302):
 		self._register(path, {"type": "redirect", "status": status, "location": location}, push=False)
