@@ -1,3 +1,79 @@
+DreamFin 0.1.27 — release notes
+===============================
+
+**DreamFin** is an Emby/Jellyfin client for Enigma2 forked from DreamPlex. It
+reuses the DreamPlex user interface and replaces the Plex backend with an
+Emby/Jellyfin one. See `README.md` for setup, lineage and attribution.
+
+New in 0.1.27
+-------------
+
+- **Jellyfin 12 plays in Transcoded playback.** Jellyfin 12 ships with its
+  legacy authorization switched off, and then refuses the access token under
+  the name DreamFin gave it in stream addresses: a black screen with no
+  message, in every release up to 0.1.26. Files played as they are (Streamed)
+  were not affected. Addresses now carry the token under both names, and Emby
+  plays as before.
+
+- **Convert DTS audio to AC3.** A new option in each server's settings, shown
+  when *Playback Type* is *Streamed*, off by default. It is for receivers
+  that play no sound on DTS tracks. When the track about to play is DTS and
+  the video is H.264, HEVC or MPEG-2, DreamFin asks the server to copy the
+  video untouched and convert only that track to AC3 5.1.
+
+  The stream then carries a single audio track and no embedded subtitles. The
+  track is the one picked with the Audio key before playing, else the
+  server's default. With any other video codec the title plays as before,
+  without the conversion. Should the server re-encode the video instead of
+  copying it, playback stops with a message rather than loading the server.
+
+- **Text subtitles show without transcoding.** A text subtitle (SubRip, ASS,
+  ...) picked in the subtitle dialog now shows in *Streamed* playback. Until
+  now a pick only counted when transcoding. The dialog also has a "No
+  subtitles" row, and starts on the track picked for the title. Picture
+  subtitles (PGS, VobSub) still need *Transcoded* playback, and a title whose
+  DTS sound is being converted plays without the picked subtitle.
+
+  Known limit on OpenATV 8.0.1: after a jump in the film the text can stay
+  away for a while. The image's own media player does the same.
+
+- **A message instead of a black screen when the server cannot send the
+  video.** A few seconds into a playback DreamFin checks that the server is
+  serving the stream. If the server answers with an error twice in a row, or
+  Jellyfin closes the connection because it cannot read the file, playback
+  stops and a message says so for 20 seconds. The title keeps its resume
+  point and is not marked as watched. If the server merely takes long, or the
+  network fails, nothing is stopped.
+
+- **Resume points: three fixes.**
+  - a report still on its way when a title was stopped could reach the server
+    after the stop, and the server then stored a position about a minute too
+    late;
+  - answering "No" to the resume question and stopping before the old point
+    brought the old point back;
+  - a pause was never reported, so the server showed the title as playing and
+    dropped it after a minute. A paused title now stays in the server's list
+    of active sessions, and a transcode started for it keeps running, for as
+    long as the pause lasts.
+
+- **After leaving "System" in the main menu, OK opens the selected entry.** It
+  used to open the server set to start automatically.
+
+- **The page counter of a list no longer runs past the last page.** On every
+  image but OpenATV 6.4 the lower half of each page counted as the next one,
+  so a list of two pages could say "3/2".
+
+- **Danish.** The catalogue held Spanish text. It is now empty: a receiver set
+  to Danish shows the plugin in English until someone translates it.
+
+Checked on an Octagon SF8008 under OpenATV 6.4, 7.2, 7.6.0 and 8.0.1, against
+Emby 4.10 and Jellyfin 12.4. The DTS option was played there with H.264 and
+HEVC video and with MPEG-2 from 576i to 1080p, in `.mkv` and `.ts` files; not
+with a recording of a real broadcast in MPEG-2. The page counter was checked
+off the receiver only. Not measured: Jellyfin 10.x and Emby older than 4.10.
+
+The DTS option started as an idea and a first patch by jakub781.
+
 DreamFin 0.1.26 — release notes
 ===============================
 

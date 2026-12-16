@@ -5,6 +5,52 @@ DreamFin is a fork of DreamPlex (a Plex client for Enigma2) with the Plex
 backend replaced by an Emby/Jellyfin one. See `RELEASENOTES.md` for the full
 release notes and `README.md` for lineage and attribution.
 
+0.1.27 — new option, subtitles and player fixes
+-----------------------------------------------
+* **Jellyfin 12 plays in Transcoded playback.** Jellyfin 12 ships with its
+  legacy authorization switched off, and then refuses the access token under
+  the name DreamFin gave it in stream addresses: a black screen and no
+  message, in every earlier release. Addresses now carry the token under both
+  names; Emby plays as before.
+* **New per-server option: Convert DTS audio to AC3** (Streamed playback, off
+  by default). For receivers that play no sound on DTS tracks: when the track
+  about to play is DTS and the video is H.264, HEVC or MPEG-2, the server
+  copies the video untouched and converts only that track to AC3 5.1. The
+  stream then carries a single audio track - the one picked with the Audio
+  key before playing, else the server's default - and no embedded subtitles.
+  Should the server re-encode the video instead of copying it, playback stops
+  with a message. Idea and first patch by jakub781.
+* **Text subtitles show without transcoding.** A text subtitle (SubRip, ASS,
+  ...) picked in the subtitle dialog now shows in Streamed playback too;
+  until now a pick only counted when transcoding. Picture subtitles (PGS,
+  VobSub) still need transcoding. The dialog has a "No subtitles" row and
+  starts on the track picked.
+* **A message instead of a black screen when the server cannot send the
+  video.** A few seconds into a playback DreamFin checks that the server is
+  serving the stream. If it answers with an error twice in a row, or Jellyfin
+  closes the connection because it cannot read the file, playback stops and
+  a message says so. Such a title keeps its resume point and is not marked as
+  watched.
+* **The resume point could be saved about a minute too late.** When a title
+  was stopped, a progress report still on its way could reach the server
+  after the stop; the server then kept the session open for another minute
+  and stored the position it guessed for the end of it. Reports now leave in
+  order, and none is sent for a playback once it has been stopped.
+* **Starting over no longer brings the old resume point back.** Answering
+  "No" to the resume question and stopping before reaching the old point
+  stored the old point again instead of the position reached.
+* **A pause is now reported to the server.** The server used to show a paused
+  title as playing and drop the session after a minute. It now shows it as
+  paused and keeps it, and the server keeps a transcode running, for as long
+  as the pause lasts.
+* **After leaving "System", OK opens the selected entry.** It used to open
+  the server set to start automatically, whichever entry was selected.
+* **The page counter of a list no longer runs past the last page.** On
+  Python 3 images the lower half of every page counted as the next one, so a
+  list of two pages could say "3/2".
+* **Danish:** the catalogue held Spanish text. It is now empty, so a receiver
+  set to Danish shows the plugin in English until someone translates it.
+
 0.1.26 — fix
 ------------
 * **Installing or upgrading DreamFin could fail on a receiver without the
