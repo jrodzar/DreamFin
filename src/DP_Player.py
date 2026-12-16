@@ -155,6 +155,9 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 
 	seek = None
 	resume = False
+	# this player started the title from the beginning: the resume question got
+	# a "No", or there was nothing to resume (see handleProgress)
+	startedOver = False
 	resumeStamp = 0
 	server = None
 	id = None
@@ -787,6 +790,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		self.seek = service1 and service1.seek()
 
 		self.resume = resume
+		self.startedOver = not resume
 		#if resume == True and self.resumeStamp is not None and self.resumeStamp > 0.0:
 		#	self.seekwatcherThread = eTimer()
 		#	self.seekwatcherThread.callback.append(self.seekWatcher)
@@ -1924,7 +1928,11 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			# stopping BEFORE the async resume seek has run leaves currentTime
 			# pre-seek (~0); reporting that would wipe the saved resume. While
 			# resumeStamp is still set (not yet seeked) report the resume point.
-			if self.resumeStamp is not None:
+			# Not when this player started the title over: after a "No" to the
+			# question nothing ever seeks, resumeStamp stays set for good, and a
+			# title stopped early went back to its old resume point. (A player put
+			# back over a title that is still playing never asked: as it was.)
+			if not self.startedOver and self.resumeStamp is not None:
 				resumeMs = int(self.resumeStamp * 1000)
 				if resumeMs > positionMs:
 					positionMs = resumeMs
