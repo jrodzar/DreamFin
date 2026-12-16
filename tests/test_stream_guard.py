@@ -30,6 +30,8 @@ import unittest
 from tests import helpers
 from tests.embymock import MockEmby
 
+STREAM_CUT = "cut"  # __common__.STREAM_CUT: what is told for a server that hangs up
+
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 PLAYER = os.path.join(SRC, "DP_Player.py")
 
@@ -296,6 +298,205 @@ class TestOnJellyfinTheConversionIsLeftAlone(RefusalTestCase):
 		self.assertEqual(self.mock.requests, [])
 
 
+class TestAFileTheServerHangsUpOn(RefusalTestCase):
+	"""Jellyfin 12.4 behind an HTTPS proxy, for a file it cannot open: it takes
+	the request and closes the connection, every time, while it answers the
+	headers of the same file (2026-12-16)."""
+	SERVER = "jellyfin"
+
+	def file(self):
+		return self.lib.streamRefusal(self.url(FILE, "static=true&" + QUERY))
+
+	def methods(self):
+		return [(record["method"], record["path"]) for record in self.mock.requests]
+
+	def test_is_told_apart(self):
+		self.mock.add_hangup(FILE)
+		self.assertEqual(self.file(), STREAM_CUT)
+		self.assertEqual(self.methods(), [("GET", FILE), ("HEAD", FILE)])
+
+	def test_a_reset_is_a_hang_up_too(self):
+		self.mock.add_hangup(FILE, reset=True)
+		self.assertEqual(self.file(), STREAM_CUT)
+
+	def test_but_not_from_a_server_that_hangs_up_on_everything(self):
+		self.mock.add_hangup(FILE, head=None)
+		self.assertIsNone(self.file())
+
+	def test_nor_from_one_that_does_not_know_the_file(self):
+		for status in (400, 404, 405, 500, 503):
+			self.mock.add_hangup(FILE, head=status)
+			self.assertIsNone(self.file(), "HEAD answered %d" % status)
+
+	def test_a_status_line_that_makes_no_sense_is_no_hang_up(self):
+		self.mock.add_hangup(FILE, said=b"HTTP/1.1 whatever\r\n\r\n")
+		self.assertIsNone(self.file())
+
+	def test_nor_is_an_answer_that_is_not_http(self):
+		# Python 2 takes it for HTTP/0.9, which had no status line
+		self.mock.add_hangup(FILE, said=b"hello there\r\n\r\n")
+		self.assertNotEqual(self.file(), STREAM_CUT)
+
+	def test_however_this_python_spells_it(self):
+		# 2.7.18 says it in words, the ones before it and Python 3 with ''
+		library = sys.modules[type(self.lib).__module__]
+		for line in ("", "No status line received - the server has closed the connection"):
+			self.assertTrue(self.lib._hungUp(library.BadStatusLine(line)), repr(line))
+		for other in (library.BadStatusLine("HTTP/1.1 whatever"), socket.timeout("timed out"), ValueError("boom")):
+			self.assertFalse(self.lib._hungUp(other), repr(other))
+
+	def test_both_requests_go_out_as_the_players_do(self):
+		self.mock.add_hangup(FILE)
+		self.file()
+		for record in self.mock.requests:
+			self.assertEqual(sorted(set(record["headers"]) - set(["host", "accept-encoding"])), [], record["method"])
+			self.assertEqual(record["query"].get("ApiKey"), [TOKEN])
+
+	def test_a_file_that_is_served_is_asked_for_once(self):
+		self.mock.add_raw(FILE, "video/x-matroska", "x" * 4096)
+		self.assertIs(self.file(), False)
+		self.assertEqual(self.methods(), [("GET", FILE)])
+
+	def test_a_playlist_it_hangs_up_on_says_nothing(self):
+		self.mock.add_hangup(MEDIA)
+		self.assertIsNone(self.lib.streamRefusal(self.url(MEDIA)))
+
+
+class TestOnEmbyAFileItHangsUpOnIsTheSame(TestAFileTheServerHangsUpOn):
+	SERVER = "emby"
+
+
+class TestTheFileBehindAConversionOnJellyfin(RefusalTestCase):
+	"""Jellyfin serves the playlists of a file it cannot open, and no segment
+	can be asked for without a second conversion: the file itself is."""
+	SERVER = "jellyfin"
+
+	def setUp(self):
+		RefusalTestCase.setUp(self)
+		self.playlist()
+		self.segment()
+
+	def check(self):
+		return self.lib.streamRefusal(self.url(MEDIA), self.url(FILE, "static=true&" + QUERY))
+
+	def test_one_it_hangs_up_on(self):
+		self.mock.add_hangup(FILE)
+		self.assertEqual(self.check(), STREAM_CUT)
+		self.assertEqual(self.mock.requests_for(FIRST), [], "a segment was asked for")
+
+	def test_one_it_answers_500_for(self):
+		self.mock.add_error(FILE, 500)
+		self.assertEqual(self.check(), 500)
+
+	def test_one_it_serves(self):
+		self.mock.add_raw(FILE, "video/x-matroska", "x")
+		self.assertIs(self.check(), False)
+		self.assertEqual(self.asked(), [MEDIA, FILE])
+
+	def test_only_its_first_byte_is_asked_for(self):
+		self.mock.add_raw(FILE, "video/x-matroska", "x")
+		self.check()
+		headers = self.mock.requests_for(FILE)[0]["headers"]
+		self.assertEqual(headers.get("range"), "bytes=0-0")
+		self.assertEqual(sorted(set(headers) - set(["host", "accept-encoding", "range"])), [])
+
+	def test_any_other_answer_says_nothing_about_the_conversion(self):
+		# a proxy or a policy may keep the file to itself and the conversion
+		# play all the same
+		for status in (400, 401, 403, 404, 405, 416, 429, 502, 503, 504):
+			self.mock.add_error(FILE, status)
+			self.assertIs(self.check(), False, "the file answered %d" % status)
+
+	def test_one_that_takes_too_long_is_asked_about_again(self):
+		import src.DP_EmbyLibrary as library
+		saved = library.STREAM_CHECK_TIMEOUT
+		library.STREAM_CHECK_TIMEOUT = 0.4
+		self.addCleanup(setattr, library, "STREAM_CHECK_TIMEOUT", saved)
+		self.mock.add_raw(FILE, "video/x-matroska", "x", delay=1.5)
+		self.assertIsNone(self.check())
+
+	def test_a_playlist_it_refuses_is_the_answer(self):
+		self.mock.add_error(MEDIA, 401)
+		self.mock.add_raw(FILE, "video/x-matroska", "x")
+		self.assertEqual(self.check(), 401)
+		self.assertEqual(self.mock.requests_for(FILE), [])
+
+	def test_with_no_file_to_ask_for_it_is_as_before(self):
+		self.assertIs(self.lib.streamRefusal(self.url(MEDIA), ""), False)
+		self.assertEqual(self.asked(), [MEDIA])
+
+
+class TestOnEmbyTheSegmentIsEnough(RefusalTestCase):
+	def test_the_file_is_not_asked_for(self):
+		self.playlist()
+		self.segment()
+		self.mock.add_hangup(FILE)
+		self.assertIs(self.lib.streamRefusal(self.url(MEDIA), self.url(FILE, "static=true&" + QUERY)), False)
+		self.assertEqual(self.asked(), [MEDIA, FIRST])
+
+
+class TestWhichFileIsHandedOver(unittest.TestCase):
+	"""playLibraryMedia names the original file of a converted playback, and
+	only when the server says that it is one plain file."""
+
+	PLAIN = {"VideoType": "VideoFile", "Protocol": "File"}
+
+	def handed(self, mode, **changes):
+		mock = MockEmby().start()
+		self.addCleanup(mock.stop)
+		lib = helpers.make_emby_instance(mock, serverType="jellyfin")
+		lib.g_accessToken = TOKEN
+		source = dict({"Id": "s1", "Container": "mkv", "MediaStreams": []}, **dict(self.PLAIN, **changes))
+		lib.streams = {"_item": {"Id": "7", "MediaSources": [source]}, "sourceIds": ["s1"], "videoData": {}}
+		lib.g_selectedMediaIndex = 0
+		lib.g_transcode = "true" if mode == "transcoded" else "false"
+		lib._audioOnlyPlan = lambda extra=False: ("h264", "1") if mode == "copied" else None
+		lib.transcode = lambda myId, url: "http://server.example/Videos/7/main.m3u8"
+		lib.audioOnlyTranscode = lambda myId, plan: "http://server.example/Videos/7/main.m3u8"
+		return lib.playLibraryMedia("7", "http://server.example/Videos/7/stream?static=true&MediaSourceId=s1", isExtraData=mode == "extra")["originalUrl"]
+
+	def test_for_what_the_server_converts(self):
+		for mode in ("transcoded", "copied"):
+			url = self.handed(mode)
+			self.assertTrue(url.startswith("http://server.example/Videos/7/stream?static=true&MediaSourceId=s1&"), url)
+			self.assertIn("ApiKey=" + TOKEN, url)
+
+	def test_of_the_version_that_is_converted(self):
+		# the way the player goes: the options of the title, the version of the
+		# picked row, the address of that same row
+		mock = MockEmby().start()
+		self.addCleanup(mock.stop)
+		lib = helpers.make_emby_instance(mock, serverType="jellyfin")
+		lib.g_accessToken = TOKEN
+		lib.g_currentUserId = "u1"
+		sources = [dict(self.PLAIN, Id=name, Name=name, Path="/films/%s.mkv" % name, Container="mkv", MediaStreams=[]) for name in ("first", "second")]
+		lib.getMetadata = lambda *a, **k: None
+		lib.getJson = lambda *a, **k: {"Id": "7", "Name": "Two of them", "Type": "Movie", "MediaSources": sources}
+		converted = []
+		lib.transcode = lambda myId, url: converted.append(lib.g_currentMediaSourceId) or "http://server.example/Videos/7/main.m3u8"
+		lib.g_transcode = "true"
+		lib._audioOnlyPlan = lambda extra=False: None
+		_count, options, address = lib.getMediaOptionsToPlay("7", lib.g_address, False, myType="Video")
+		self.assertEqual(len(options), 2)
+		for row in options:
+			lib.setSelectedVersion(row[7])
+			url = lib.playLibraryMedia("7", lib.mediaType({"key": row[0], "file": row[1]}, address))["originalUrl"]
+			self.assertIn("MediaSourceId=%s&" % converted[-1], url)
+		self.assertEqual(sorted(converted), ["first", "second"])
+
+	def test_not_for_what_is_played_as_it_is(self):
+		self.assertEqual(self.handed("direct"), "")
+		self.assertEqual(self.handed("extra"), "")
+
+	def test_not_for_a_disc_folder_or_an_image(self):
+		for kind in ("BluRay", "Dvd", "Iso", "HdDvd", "", None):
+			self.assertEqual(self.handed("transcoded", VideoType=kind), "", repr(kind))
+
+	def test_not_for_a_source_that_is_not_on_the_server(self):
+		for protocol in ("Http", "Rtsp", "", None):
+			self.assertEqual(self.handed("transcoded", Protocol=protocol), "", repr(protocol))
+
+
 class TestBeforeTheServerIsKnownItIsTreatedAsJellyfin(TestOnJellyfinTheConversionIsLeftAlone):
 	SERVER = "auto"
 
@@ -387,9 +588,11 @@ class _Library(object):
 
 	def __init__(self):
 		self.asked = []
+		self.originals = []
 
-	def streamRefusal(self, url):
+	def streamRefusal(self, url, originalUrl):
 		self.asked.append(url)
+		self.originals.append(originalUrl)
 		return "the answer"
 
 
@@ -428,6 +631,7 @@ class _GuardTest(unittest.TestCase):
 			"eTimer": _eTimer,
 			"runInThread": lambda work, onDone: test.threads.append((work, onDone)),
 			"printl": _printl,
+			"STREAM_CUT": STREAM_CUT,
 			"_": lambda text: text,
 		}, CONSTANTS)
 		self.ms, self.tries, self.refusals = (scope[name] for name in CONSTANTS)
@@ -496,6 +700,17 @@ class TestTheGuardAsks(_GuardTest):
 		self.assertEqual(self.player.plexInstance.asked, [], "the server was asked on the main loop")
 		self.threads[0][0]()
 		self.assertEqual(self.player.plexInstance.asked, [HANDED])
+
+	def test_with_the_original_file_when_there_is_one(self):
+		self.player.originalUrl = "http://server.example/Videos/7/stream?static=true"
+		self.player.startStreamGuard()
+		self.the_server_answers(False)
+		self.assertEqual(self.player.plexInstance.originals, ["http://server.example/Videos/7/stream?static=true"])
+
+	def test_and_with_none_when_there_is_not(self):
+		self.player.startStreamGuard()
+		self.the_server_answers(False)
+		self.assertEqual(self.player.plexInstance.originals, [""])
 
 	def test_a_new_start_stops_the_timer_of_the_one_before(self):
 		self.player.startStreamGuard()
@@ -603,6 +818,35 @@ class TestTheGuardActs(_GuardTest):
 		self.the_server_answers(500)
 		self.assertStoppedWith(500)
 
+	def test_a_server_that_hangs_up_twice_stops_the_playback_too(self):
+		self.the_server_answers(STREAM_CUT)
+		self.assertNothingHappened()
+		self.the_server_answers(STREAM_CUT)
+		self.assertEqual(self.left, [("playback-1", True)])
+		self.assertEqual(self.logged, ["the server hangs up instead of sending the file: stopping"])
+		self.assertEqual(len(self.shown), 1)
+		text, timeout = self.shown[0]
+		self.assertEqual(timeout, 20)
+		self.assertIn("The server closed the connection instead of sending the video", text)
+		for part in ("HTTP", "%s", "cut", "server.example"):
+			self.assertNotIn(part, text)
+
+	def test_one_hang_up_and_then_the_file_is_nothing(self):
+		self.the_server_answers(STREAM_CUT)
+		self.the_server_answers(False)
+		self.assertNothingHappened()
+		self.assertEqual(self.player.streamGuardRefusals, 0)
+
+	def test_a_hang_up_and_an_error_are_two_refusals(self):
+		self.the_server_answers(STREAM_CUT)
+		self.the_server_answers(500)
+		self.assertStoppedWith(500)
+
+	def test_a_hang_up_out_of_a_request_that_blew_up_is_no_answer(self):
+		self.the_server_answers(STREAM_CUT, error=Exception("boom"))
+		self.the_server_answers(STREAM_CUT, error=Exception("boom"))
+		self.assertNothingHappened()
+
 	def test_the_stop_report_is_told_before_the_player_leaves(self):
 		# leavePlayer writes the stop report: by then it must know
 		self.the_server_answers(404)
@@ -674,7 +918,13 @@ class TestTheGuardIsWiredIn(unittest.TestCase):
 	def test_the_message_is_one_literal_for_the_catalogue(self):
 		body = _method_source("onStreamChecked")
 		self.assertEqual(len(re.findall(r"_\(\"The server answered with an error \(HTTP %s\) instead of the video", body)), 1)
-		self.assertIn("\") % str(status), type=MessageBox.TYPE_INFO, timeout=20)", body)
+		self.assertIn("\") % str(status)\n", body)
+		self.assertEqual(len(re.findall(r"_\(\"The server closed the connection instead of sending the video[^\"]*\"\)\n", body)), 1)
+
+	def test_the_original_file_is_taken_per_title(self):
+		# and a title that has none must not keep the one before
+		body = _method_source("setPlayerData")
+		self.assertIn("self.originalUrl = str(self.playbackData.get('originalUrl') or \"\")", body)
 
 
 # ---------------------------------------------------------------------------

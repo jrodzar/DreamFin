@@ -64,7 +64,7 @@ from .DPH_Singleton import Singleton
 #from .DP_Summary import DreamplexPlayerSummary
 from .DPH_ScreenHelper import DPH_ScreenHelper
 
-from .__common__ import printl2 as printl, buildMediaChoiceName, encodeThat, runInThread, sessionReports, IMAGE_SIZE_PLACEHOLDER, isCompleteImage, PlaybackClock, isMissingVideoSinkError
+from .__common__ import printl2 as printl, buildMediaChoiceName, encodeThat, runInThread, sessionReports, IMAGE_SIZE_PLACEHOLDER, isCompleteImage, PlaybackClock, isMissingVideoSinkError, STREAM_CUT
 from .__init__ import _  # _ is translation
 
 
@@ -203,6 +203,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	streamGuardTries = 0
 	streamGuardRefusals = 0
 	streamRefused = False
+	originalUrl = ""
 	# the server has not said yet whether it serves this stream: until it does
 	# the progress reports stay where the playback started (updateTimeline)
 	streamUnproven = False
@@ -1289,8 +1290,8 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	def checkStream(self):
 		printl("", self, "S")
 
-		playback, url = self.transcodingSession, self.url
-		runInThread(lambda: self.plexInstance.streamRefusal(url),
+		playback, url, originalUrl = self.transcodingSession, self.url, self.originalUrl
+		runInThread(lambda: self.plexInstance.streamRefusal(url, originalUrl),
 			lambda status, error: self.onStreamChecked(playback, status, error))
 
 		printl("", self, "C")
@@ -1300,8 +1301,9 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	#===========================================================================
 	def onStreamChecked(self, playback, status, error):
 		"""status: the HTTP error the server gives the player for this stream
-		(400 and up), False (it serves it) or None - it did not say. Only the
-		first, STREAM_GUARD_REFUSALS times in a row, stops anything."""
+		(400 and up), STREAM_CUT (it hangs up instead of sending the file),
+		False (it serves it) or None - it did not say. Only the first two,
+		STREAM_GUARD_REFUSALS times in a row, stop anything."""
 		printl("status: %s, error: %s" % (status, error), self, "S")
 
 		if self.streamGuard is None or playback != self.transcodingSession:
@@ -1309,8 +1311,8 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			printl("", self, "C")
 			return
 
-		refused = False
-		if error is None and status is not None and status is not False:
+		refused = error is None and status == STREAM_CUT
+		if not refused and error is None and status is not None and status is not False:
 			try:
 				refused = int(status) >= 400
 			except (TypeError, ValueError):
@@ -1326,9 +1328,14 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 				self.streamGuardRefusals -= 1
 				self.streamGuard.start(STREAM_GUARD_MS, True)
 			else:
-				printl("the server answers the player with HTTP %s: stopping" % str(status), self, "W")
 				self.streamRefused = True
-				Notifications.AddNotification(MessageBox, _("The server answered with an error (HTTP %s) instead of the video, so playback was stopped.\nTry another playback type for this server.") % str(status), type=MessageBox.TYPE_INFO, timeout=20)
+				if status == STREAM_CUT:
+					printl("the server hangs up instead of sending the file: stopping", self, "W")
+					text = _("The server closed the connection instead of sending the video, so playback was stopped.\nIt may not be able to read the file.")
+				else:
+					printl("the server answers the player with HTTP %s: stopping" % str(status), self, "W")
+					text = _("The server answered with an error (HTTP %s) instead of the video, so playback was stopped.\nTry another playback type for this server.") % str(status)
+				Notifications.AddNotification(MessageBox, text, type=MessageBox.TYPE_INFO, timeout=20)
 				self.leavePlayer()
 
 		elif status is False and error is None:
@@ -1462,6 +1469,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		self.id = str(self.playbackData['id'])
 		self.multiUserServer = self.playbackData['multiUserServer']
 		self.url = str(self.playbackData['playUrl'])
+		self.originalUrl = str(self.playbackData.get('originalUrl') or "")
 		self.transcodingSession = str(self.playbackData['transcodingSession'])
 		self.mediaSourceId = self.playbackData.get('mediaSourceId') or None
 		self.playbackType = str(self.playbackData['playbackType'])

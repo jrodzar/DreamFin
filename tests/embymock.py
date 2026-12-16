@@ -11,6 +11,9 @@ Works on Python 2.7 and Python 3.x.
 """
 
 import json
+import os
+import socket
+import struct
 import threading
 import time
 
@@ -45,6 +48,9 @@ class _Handler(BaseHTTPRequestHandler):
 
 	def do_GET(self):
 		self._serve("GET")
+
+	def do_HEAD(self):
+		self._serve("HEAD")
 
 	def do_POST(self):
 		self._serve("POST")
@@ -126,6 +132,26 @@ class _Handler(BaseHTTPRequestHandler):
 			self.wfile.flush()
 			route["release"].wait(route["hold"])
 			self.close_connection = True
+
+		elif rtype == "hangup":
+			# the request is taken and the connection closed without a word -
+			# except for one that asks for the headers alone
+			if method == "HEAD" and route["head"]:
+				self.send_response(route["head"])
+				self.send_header("Content-Type", "video/x-matroska")
+				self.send_header("Content-Length", "4096")
+				self.end_headers()
+				return
+			self.close_connection = True
+			if route["said"]:
+				self.wfile.write(route["said"])
+				self.wfile.flush()
+			if route["reset"]:
+				# closed with nothing lingering: the client sees a reset
+				self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if os.name == "nt" else "ii", 1, 0))
+				self.connection.close()
+			else:
+				self.connection.shutdown(socket.SHUT_RDWR)
 
 		else:
 			self._respond(500, "text/plain", b"bad route")
@@ -243,6 +269,12 @@ class MockEmby(object):
 		release = threading.Event()
 		self._register(path, {"type": "stalled", "content_type": content_type, "length": length, "release": release, "hold": hold}, push=False)
 		return release
+
+	def add_hangup(self, path, head=200, said=b"", reset=False):
+		"""The connection is closed on whoever asks for path, after saying
+		said. head: the status a HEAD request gets all the same, None for
+		none."""
+		self._register(path, {"type": "hangup", "head": head, "said": said, "reset": reset}, push=False)
 
 	def add_redirect(self, path, location, status=302):
 		self._register(path, {"type": "redirect", "status": status, "location": location}, push=False)

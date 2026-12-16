@@ -22,6 +22,7 @@ GNU General Public License for more details.
 #===============================================================================
 # IMPORT
 #===============================================================================
+import errno
 import json
 import socket
 import ssl
@@ -32,17 +33,17 @@ import traceback
 from six import PY2
 
 if PY2:
-	from httplib import HTTPConnection, HTTPSConnection
+	from httplib import HTTPConnection, HTTPSConnection, BadStatusLine
 	from urlparse import urljoin, urlparse
 	_textType = unicode  # noqa: F821
 else:
-	from http.client import HTTPConnection, HTTPSConnection
+	from http.client import HTTPConnection, HTTPSConnection, BadStatusLine
 	from urllib.parse import urljoin, urlparse
 	_textType = str
 
 from Components.config import config
 
-from .__common__ import printl2 as printl, getUUID, getVersion, IMAGE_SIZE_PLACEHOLDER, isRecentlyAdded, newPlaybackId, boxSupportsHdr
+from .__common__ import printl2 as printl, getUUID, getVersion, IMAGE_SIZE_PLACEHOLDER, isRecentlyAdded, newPlaybackId, boxSupportsHdr, STREAM_CUT
 from .__plugin__ import Plugin, getPlugin
 from .__init__ import _  # _ is translation
 
@@ -2005,8 +2006,12 @@ class EmbyLibrary(object):
 		# leave its answer behind
 		self.g_audioOnlyTranscode = audioOnly is not None
 
+		converted = self.g_audioOnlyTranscode or (self.g_transcode == "true" and not isExtraData)
+
 		playerData = {
 			"playUrl": playUrl,
+			# what the server has to read for it, when that is something else
+			"originalUrl": self._originalFileUrl(url) if converted else "",
 			"resumeStamp": resume,
 			"server": self.server,
 			"id": jsonToStr(myId),
@@ -2261,6 +2266,15 @@ class EmbyLibrary(object):
 				return source
 		return None
 
+	def _originalFileUrl(self, url):
+		"""The address of the file behind a converted playback, or "" when the
+		source is not known to be one plain file: for a disc folder or a remote
+		source the server converts what it would never serve as it is."""
+		source = self._playingSource() or {}
+		if jsonToStr(source.get("VideoType")) != "VideoFile" or jsonToStr(source.get("Protocol")) != "File":
+			return ""
+		return self.appendTokenToUrl(url)
+
 	@staticmethod
 	def _streamsOf(source, streamType):
 		return [stream for stream in source.get("MediaStreams") or [] if jsonToStr(stream.get("Type")) == streamType]
@@ -2429,12 +2443,13 @@ class EmbyLibrary(object):
 				return direct
 		return None
 
-	def _answerToThePlayer(self, url, bodyBytes=0):
+	def _answerToThePlayer(self, url, bodyBytes=0, method="GET", byteRange=None):
 		"""(status, body) of what the server answers to url, asked the way the
 		image's player asks for it: the address and nothing else - no token and
 		no client header. body holds up to bodyBytes of a successful answer; the
 		rest is never read (a segment or a film is megabytes). (None, b"") when
 		there was no answer: unreachable, too slow, a redirect to nowhere.
+		(STREAM_CUT, b"") when the server took the request and hung up.
 
 		Runs in a worker thread: it keeps nothing on the instance (doRequest
 		leaves lastStatus and lastError there, for the main loop to read)."""
@@ -2450,8 +2465,16 @@ class EmbyLibrary(object):
 				else:
 					conn = HTTPConnection(parsed.netloc, timeout=STREAM_CHECK_TIMEOUT)
 				try:
-					conn.request("GET", urlPath)
-					answer = conn.getresponse()
+					if byteRange:
+						conn.request(method, urlPath, headers={"Range": "bytes=" + byteRange})
+					else:
+						conn.request(method, urlPath)
+					try:
+						answer = conn.getresponse()
+					except Exception as ex:
+						if self._hungUp(ex):
+							return STREAM_CUT, b""
+						raise
 					status = int(answer.status)
 					if status in (301, 302, 303, 307, 308):
 						location = answer.getheader("Location")
@@ -2469,7 +2492,36 @@ class EmbyLibrary(object):
 			printl("no answer to the player's request: %s" % type(ex).__name__, self, "D")
 		return None, b""
 
-	def streamRefusal(self, playUrl):
+	@staticmethod
+	def _hungUp(ex):
+		"""Is this what waiting for an answer raises when the other side closes
+		the connection instead? No status line at all, which Python spells
+		"''" and 2.7.18 spells out, or a reset. Not a timeout, and not a status
+		line that makes no sense."""
+		if isinstance(ex, BadStatusLine):
+			line = str(getattr(ex, "line", ""))
+			return line in ("", "''") or line.startswith("No status line received")
+		return getattr(ex, "errno", None) == errno.ECONNRESET
+
+	def _fileRefusal(self, url, byteRange=None):
+		"""streamRefusal() for a file served as it is.
+
+		Jellyfin answers 500 for a file it cannot open, with the length of the
+		film and a body of a few bytes. An HTTPS proxy in front of it cannot
+		pass that on and closes the connection instead: no status at all
+		(Jellyfin 12.4 behind one, 2026-12-16, every time, within 0.3 s). A
+		network that fails looks the same from here, so it only counts when
+		the same address, asked for its headers alone, is answered right then:
+		the server is there, knows the file, and hangs up when asked for it."""
+		status, _body = self._answerToThePlayer(url, byteRange=byteRange)
+		if status == STREAM_CUT:
+			headers, _body = self._answerToThePlayer(url, method="HEAD")
+			return STREAM_CUT if headers is not None and headers != STREAM_CUT and headers < 400 else None
+		if status is None or status >= 400:
+			return status
+		return False
+
+	def streamRefusal(self, playUrl, originalUrl=""):
 		"""What the server makes of the address the player was handed, asked as
 		the player asks (see _answerToThePlayer):
 
@@ -2477,6 +2529,8 @@ class EmbyLibrary(object):
 		  leads to or that playlist's first segment with an error (400 and up).
 		  Handed such an address the image's player shows a black screen and
 		  says nothing (seen with 401 and with 500, OpenATV 6.4 to 8.0);
+		- STREAM_CUT, when it is a file and the server hangs up on whoever asks
+		  for it (see _fileRefusal);
 		- False, when all of that is served;
 		- None, when the server did not say: no answer in time, or an answer
 		  that cannot be read as a playlist. Never a refusal - a slow server is
@@ -2496,7 +2550,15 @@ class EmbyLibrary(object):
 		next to the player's (measured on 12.4, 2026-12-15) - there the
 		playlist is as far as this goes. Emby hands this request the segment
 		the player's own conversion wrote (measured on 4.10, also after a
-		jump)."""
+		jump).
+
+		What Jellyfin converts it has to read first, though, and it serves the
+		playlists of a file it cannot open all the same. originalUrl is that
+		file (playLibraryMedia gives it, for a plain file only): its first byte
+		is asked for, which converts nothing. Only the two answers known to
+		mean "cannot open it" count there, 500 and a hang-up - what else may be
+		wrong with that address says nothing about the conversion, which the
+		server may be serving well."""
 		if not playUrl or not playUrl.startswith("http"):
 			return None
 		# the player takes what follows this for the address of a subtitle file
@@ -2506,10 +2568,17 @@ class EmbyLibrary(object):
 			parsed = urlparse(url)
 			isPlaylist = parsed.path.lower().endswith(".m3u8")
 			if not (isPlaylist or convertedToo or "static=true" in parsed.query.lower()):
-				# served as far as it was asked - or, the address itself, not asked
-				return False if level else None
+				if not level:
+					return None  # the address itself, not asked
+				if originalUrl:
+					answer = self._fileRefusal(originalUrl, byteRange="0-0")
+					if answer is None or answer in (STREAM_CUT, 500):
+						return answer
+				return False  # served as far as it was asked
+			if not isPlaylist and "static=true" in parsed.query.lower():
+				return self._fileRefusal(url)
 			status, body = self._answerToThePlayer(url, STREAM_CHECK_PLAYLIST_BYTES if isPlaylist else 0)
-			if status is None:
+			if status is None or status == STREAM_CUT:
 				return None
 			if status >= 400:
 				return status

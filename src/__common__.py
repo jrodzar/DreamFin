@@ -360,6 +360,11 @@ class SessionReports(object):
 
 sessionReports = SessionReports()
 
+# what EmbyLibrary.streamRefusal() tells the player when there is no HTTP
+# status to tell: the server took the request for the file and closed the
+# connection without an answer
+STREAM_CUT = "cut"
+
 #===============================================================================
 #
 #===============================================================================

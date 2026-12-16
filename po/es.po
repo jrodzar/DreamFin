@@ -1946,3 +1946,6 @@ msgstr "El servidor está convirtiendo el vídeo de este título en vez de copia
 
 msgid "The server answered with an error (HTTP %s) instead of the video, so playback was stopped.\nTry another playback type for this server."
 msgstr "El servidor ha respondido con un error (HTTP %s) en vez del vídeo, así que se ha detenido la reproducción.\nPrueba con otro tipo de reproducción en este servidor."
+
+msgid "The server closed the connection instead of sending the video, so playback was stopped.\nIt may not be able to read the file."
+msgstr "El servidor ha cortado la conexión en vez de enviar el vídeo, así que se ha detenido la reproducción.\nPuede que no consiga leer el fichero."
