@@ -565,6 +565,7 @@ class TestTheGuardActs(_GuardTest):
 		self.the_server_answers(False)
 		self.assertNothingHappened()
 		self.assertIsNone(self.player.streamGuard)
+		self.assertEqual(self.player.streamGuardRefusals, 0, "the stop report would take the title for a refused one")
 
 	def test_the_refusals_must_come_running(self):
 		self.the_server_answers(500)
@@ -658,6 +659,14 @@ class TestTheGuardIsWiredIn(unittest.TestCase):
 		self.assertLess(body.index("self.handleProgress("), body.index("self.streamGuard = None"),
 			"the stop report is written after the guard forgot")
 
+	def test_the_start_report_and_the_held_reports_say_the_same_position(self):
+		# worked out per title, before the guard that holds them there
+		body = _method_source("play")
+		self.assertEqual(body.count("self.startedAtMs = startMs"), 1)
+		self.assertLess(body.index("startMs = int((self.resumeStamp or 0) * 1000) if self.resume else 0"), body.index("self.startedAtMs = startMs"))
+		self.assertLess(body.index("self.startedAtMs = startMs"), body.index("self.startStreamGuard()"))
+		self.assertIn("library.reportPlaybackStart(itemId, startMs, ", body)
+
 	def test_the_position_the_title_came_with_is_kept_per_title(self):
 		body = _method_source("setPlayerData")
 		self.assertIn("self.positionBeforeMs = int(self.playbackData['resumeStamp'])", body)
@@ -666,6 +675,165 @@ class TestTheGuardIsWiredIn(unittest.TestCase):
 		body = _method_source("onStreamChecked")
 		self.assertEqual(len(re.findall(r"_\(\"The server answered with an error \(HTTP %s\) instead of the video", body)), 1)
 		self.assertIn("\") % str(status), type=MessageBox.TYPE_INFO, timeout=20)", body)
+
+
+# ---------------------------------------------------------------------------
+# the progress reports while nobody knows yet whether anything is being shown
+class _Label(object):
+
+	def __init__(self):
+		self.text = None
+		self.hidden = False
+
+	def setText(self, text):
+		self.text = text
+
+	def hide(self):
+		self.hidden = True
+
+
+class _ProgressReports(object):
+	"""sessionReports: each report goes out as it is handed in."""
+
+	def sendProgress(self, playback, report):
+		report()
+		return True
+
+
+class _ProgressLibrary(_Library):
+
+	def __init__(self):
+		_Library.__init__(self)
+		self.progress = []
+
+	def reportProgress(self, itemId, positionMs, isPaused, sourceId, playback):
+		self.progress.append((positionMs, isPaused))
+
+
+class TestTheProgressReports(_GuardTest):
+	"""The clock of the plugin counts in front of a black screen too, and a few
+	seconds of it are enough for a server to mark a short title as played (a
+	title of 120 s at second 10, Emby 4.10 and Jellyfin 12.4, 2026-12-15). The
+	stop report that puts things right comes too late for that."""
+
+	def setUp(self):
+		_GuardTest.setUp(self)
+		test = self
+
+		def _printl(text, parent=None, dmode="U", *args, **kwargs):
+			if dmode in ("W", "E"):
+				test.logged.append(str(text))
+
+		found, _attributes, _scope = _compile_from_player(("updateTimeline",), {
+			"sessionReports": _ProgressReports(),
+			"printl": _printl,
+			"time": lambda: 0,
+			"localtime": lambda seconds=0: seconds,
+			"strftime": lambda form, when: "ends at %s" % when,
+		})
+		self.label = _Label()
+		self.clock = 0
+		members = dict(found)
+		members.update(
+			getPlaybackPosition=lambda player: test.clock,
+			getMediaDuration=lambda player: 120,
+			__getitem__=lambda player, name: {"endingTime": test.label}[name])
+		self.player.__class__ = type("_ReportingPlayer", (self.player.__class__,), members)
+		self.player.plexInstance = _ProgressLibrary()
+		self.player.id, self.player.mediaSourceId = "7", "source-7"
+		self.player.multiUserServer = True
+		self.player.calculateEndingTime = True
+		self.player.SEEK_STATE_PAUSE, self.player.SEEK_STATE_PLAY = "paused", "playing"
+		self.player.seekstate = "playing"
+
+	def tick(self, clock):
+		"""The ticker fires with the plugin's clock at clock seconds. -> the
+		(position, paused) that went out"""
+		before = len(self.player.plexInstance.progress)
+		self.clock = clock
+		self.assertTrue(self.player.updateTimeline(), "updateTimeline gave up")
+		self.assertEqual(len(self.player.plexInstance.progress), before + 1,
+			"the report did not go out: it is what keeps the session alive")
+		return self.player.plexInstance.progress[-1]
+
+	def test_until_the_server_says_they_stay_where_the_playback_started(self):
+		self.player.startStreamGuard()
+		self.assertEqual(self.tick(5), (0, False))
+		self.assertEqual(self.tick(10), (0, False))
+
+	def test_on_a_resume_that_is_the_resume_point(self):
+		self.player.startedAtMs = 327000
+		self.player.startStreamGuard()
+		self.assertEqual(self.tick(5), (327000, False))
+
+	def test_once_served_they_say_where_the_playback_is(self):
+		self.player.startStreamGuard()
+		self.the_server_answers(False)
+		self.assertEqual(self.tick(5), (5000, False))
+
+	def test_one_refusal_does_not_let_them_go(self):
+		self.player.startStreamGuard()
+		self.the_server_answers(500)
+		self.assertEqual(self.tick(5), (0, False))
+
+	def test_nor_the_refusal_that_stops_the_playback(self):
+		self.player.startStreamGuard()
+		self.the_server_answers(500)
+		self.the_server_answers(500)
+		self.assertStoppedWith(500)
+		self.assertEqual(self.tick(10), (0, False))
+
+	def test_a_refusal_then_served_lets_them_go(self):
+		self.player.startStreamGuard()
+		self.the_server_answers(500)
+		self.the_server_answers(False)
+		self.assertEqual(self.tick(10), (10000, False))
+
+	def test_a_server_that_never_says_does_not_hold_them_for_good(self):
+		self.player.startStreamGuard()
+		for _attempt in range(self.tries - 1):
+			self.the_server_answers(None)
+			self.assertEqual(self.tick(10), (0, False))
+		self.the_server_answers(None)
+		self.assertEqual(self.tick(15), (15000, False))
+
+	def test_nor_do_requests_that_fail(self):
+		self.player.startStreamGuard()
+		for _attempt in range(self.tries):
+			self.the_server_answers(None, error=Exception("boom"))
+		self.assertEqual(self.tick(15), (15000, False))
+
+	def test_a_pause_meanwhile_is_told_all_the_same(self):
+		self.player.startStreamGuard()
+		self.player.seekstate = "paused"
+		self.assertEqual(self.tick(3), (0, True))
+
+	def test_the_ending_time_on_the_screen_does_not_wait(self):
+		self.player.startStreamGuard()
+		self.tick(5)
+		self.assertEqual(self.label.text, "ends at 115")
+
+	def test_a_file_on_the_box_is_never_held(self):
+		self.player.url = "/hdd/movie/a.mkv"
+		self.player.startStreamGuard()
+		self.assertEqual(self.tick(5), (5000, False))
+
+	def test_nor_a_player_put_back_over_a_playing_title(self):
+		# it never goes through play(): no guard, no verdict to wait for
+		self.assertEqual(self.tick(2000), (2000000, False))
+
+	def test_the_next_title_starts_held_again(self):
+		self.player.startStreamGuard()
+		self.the_server_answers(False)
+		self.assertEqual(self.tick(60), (60000, False))
+		self.player.startStreamGuard()
+		self.assertEqual(self.tick(5), (0, False))
+
+	def test_a_file_on_the_box_after_a_title_that_was_held(self):
+		self.player.startStreamGuard()
+		self.player.url = "/hdd/movie/a.mkv"
+		self.player.startStreamGuard()
+		self.assertEqual(self.tick(5), (5000, False))
 
 
 # ---------------------------------------------------------------------------
@@ -707,7 +875,7 @@ class TestTheStopReport(unittest.TestCase):
 	it, a title the server refused came out of a black screen with a resume
 	point a few seconds in - or lost the one it had."""
 
-	def player(self, clock, duration, cameWithMs, resumeStamp, refused):
+	def player(self, clock, duration, cameWithMs, resumeStamp, refused, refusals=0):
 		self.reports = _Reports()
 		self.logged = []
 		test = self
@@ -730,6 +898,7 @@ class TestTheStopReport(unittest.TestCase):
 		player.resumeStamp = resumeStamp
 		player.positionBeforeMs = cameWithMs
 		player.streamRefused = refused
+		player.streamGuardRefusals = refusals
 		return player
 
 	def stop(self, player):
@@ -760,6 +929,15 @@ class TestTheStopReport(unittest.TestCase):
 
 	def test_a_refused_short_clip_is_not_marked_watched(self):
 		player = self.player(clock=9, duration=8, cameWithMs=0, resumeStamp=None, refused=True)
+		self.stop(player)
+		self.assertEqual(player.plexInstance.watched, [])
+
+	def test_leaving_the_black_screen_before_the_second_refusal_is_the_same(self):
+		player = self.player(clock=8, duration=120, cameWithMs=0, resumeStamp=None, refused=False, refusals=1)
+		self.assertEqual(self.stop(player), 0)
+
+	def test_and_marks_no_short_clip_watched_either(self):
+		player = self.player(clock=8, duration=8, cameWithMs=0, resumeStamp=None, refused=False, refusals=1)
 		self.stop(player)
 		self.assertEqual(player.plexInstance.watched, [])
 

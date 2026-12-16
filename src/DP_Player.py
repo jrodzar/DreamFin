@@ -203,6 +203,10 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	streamGuardTries = 0
 	streamGuardRefusals = 0
 	streamRefused = False
+	# the server has not said yet whether it serves this stream: until it does
+	# the progress reports stay where the playback started (updateTimeline)
+	streamUnproven = False
+	startedAtMs = 0
 	positionBeforeMs = 0
 	externalSubtitle = False
 	externalSubtitleTimer = None
@@ -807,6 +811,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		# else the dashboard sits at 0 until the first 30s progress tick.
 		if not self.isExtraData:
 			startMs = int((self.resumeStamp or 0) * 1000) if self.resume else 0
+			self.startedAtMs = startMs
 			# the report is queued and leaves a moment later: all it says is
 			# read HERE, while this title is still the one being started
 			library, itemId, sourceId, playback = self.plexInstance, self.id, self.mediaSourceId, self.transcodingSession
@@ -1267,9 +1272,11 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			self.streamGuard.stop()
 			self.streamGuard = None
 		self.streamRefused = False
+		self.streamUnproven = False
 		self.streamGuardTries = STREAM_GUARD_TRIES
 		self.streamGuardRefusals = 0
 		if str(self.url)[:4] == "http":
+			self.streamUnproven = True
 			self.streamGuard = eTimer()
 			self.streamGuard.callback.append(self.checkStream)
 			self.streamGuard.start(STREAM_GUARD_MS, True)
@@ -1326,6 +1333,8 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 
 		elif status is False and error is None:
 			# served: nothing left to ask about this playback
+			self.streamUnproven = False
+			self.streamGuardRefusals = 0
 			self.streamGuard.stop()
 			self.streamGuard = None
 
@@ -1334,6 +1343,9 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			self.streamGuardTries -= 1
 			if self.streamGuardTries > 0:
 				self.streamGuard.start(STREAM_GUARD_MS, True)
+			else:
+				# it never said: no reason to doubt what our clock counts
+				self.streamUnproven = False
 
 		printl("", self, "C")
 
@@ -1938,8 +1950,10 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 					positionMs = resumeMs
 			# the server refused this stream and none of it was shown (see
 			# onStreamChecked), while our clock counted all the same: the title
-			# keeps the position it came with
-			if self.streamRefused:
+			# keeps the position it came with. Also when the user leaves the
+			# black screen after the first refusal, before the second one
+			refused = self.streamRefused or self.streamGuardRefusals > 0
+			if refused:
 				positionMs = self.positionBeforeMs
 			# queued behind whatever report is on its way, so the server gets
 			# them in this order; what they say is read here (see play())
@@ -1947,7 +1961,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			sessionReports.send(lambda: library.reportStopped(itemId, positionMs, sourceId, playback))
 
 			# at (or past) 95% -> mark the item watched
-			if progress >= 95 and not self.streamRefused:
+			if progress >= 95 and not refused:
 				printl("Over 95% complete, marking watched", self, "I")
 				sessionReports.send(lambda: library.markWatched(itemId))
 
@@ -2058,6 +2072,14 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 				# the GUI on every tick, so fire it in the background. This
 				# periodic progress report doubles as the session keepalive.
 				positionMs = currentTime * 1000
+				# our clock counts in front of a black screen too, and a few
+				# seconds are enough for the server to mark a short title as
+				# played: no later report undoes that. So, until the server says
+				# it serves this stream, the report goes out (it is the
+				# keepalive) and says where the playback started
+				if self.streamUnproven:
+					positionMs = self.startedAtMs
+					printl("not known to be served yet: reporting %s ms" % positionMs, self, "D")
 				isPaused = (self.seekstate == self.SEEK_STATE_PAUSE)
 				library, itemId, sourceId, playback = self.plexInstance, self.id, self.mediaSourceId, self.transcodingSession
 				printl("progress %s secs of %s @ %s%% (paused=%s)" % (currentTime, totalTime, progress, isPaused), self, "D")
