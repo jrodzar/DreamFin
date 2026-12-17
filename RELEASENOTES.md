@@ -1,3 +1,37 @@
+DreamFin 0.1.28 — release notes
+===============================
+
+**DreamFin** is an Emby/Jellyfin client for Enigma2 forked from DreamPlex. It
+reuses the DreamPlex user interface and replaces the Plex backend with an
+Emby/Jellyfin one. See `README.md` for setup, lineage and attribution.
+
+New in 0.1.28
+-------------
+
+- **Convert DTS audio to AC3 only for `.ts` and `.m2ts` files.** Some
+  receivers play DTS sound out of an `.mkv` but not out of a `.ts`. With the
+  option on, 0.1.27 had the server convert both. There is now a row under it,
+  *Files to convert*: all files (the default, as before) or only `.ts` and
+  `.m2ts` ones. With the second choice every other file plays as it is, with
+  its original DTS track. A server saved with the option on keeps converting
+  every file until you change that row. Suggested by jakub781.
+
+- **DreamFin no longer opens google.com.** For a server set up by host name,
+  DreamFin used to open google.com to find out whether the server could be
+  reached. A server at home was called offline when google.com did not
+  answer, and a server that was down passed the check and left an empty
+  screen for a while. DreamFin now tries to connect to the server itself. If
+  nothing answers in about 5 seconds it says so, and lets you try again.
+
+- **Server settings: the OK key also updates the rows.** Some rows are only
+  there when an option is on. Left and right showed and hid them at once, but
+  after switching the option with OK they stayed as they were until the next
+  left or right.
+
+Checked on an Octagon SF8008 under OpenATV 6.4 and 7.6.0, against Emby 4.10
+and Jellyfin 12.4. Not checked: OpenATV 7.2 and 8.0.1, an `.m2ts` file,
+Jellyfin 10.x, and a receiver with no internet connection at all.
+
 DreamFin 0.1.27 — release notes
 ===============================
 

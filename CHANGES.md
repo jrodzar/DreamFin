@@ -5,6 +5,22 @@ DreamFin is a fork of DreamPlex (a Plex client for Enigma2) with the Plex
 backend replaced by an Emby/Jellyfin one. See `RELEASENOTES.md` for the full
 release notes and `README.md` for lineage and attribution.
 
+0.1.28 — DTS option for .ts files only, server check
+-----------------------------------------------------
+* **Convert DTS audio to AC3 can be limited to .ts and .m2ts files.** Some
+  receivers play DTS sound out of an .mkv but not out of a .ts. A new row
+  under that option, "Files to convert", chooses between all files (the
+  default, as before) and only .ts and .m2ts ones; the others then play as
+  they are, with their original DTS track. Suggested by jakub781.
+* **DreamFin no longer opens google.com.** For a server set up by host name it
+  did so to find out whether the server could be reached. A server at home was
+  called offline when google.com did not answer, and a server that was down
+  left an empty screen for a while. It now tries the server itself, and says
+  after about 5 seconds that it is offline.
+* **Server settings: the OK key also updates the rows.** Switching an option
+  with OK did not show or hide the rows that depend on it until the next left
+  or right.
+
 0.1.27 — new option, subtitles and player fixes
 -----------------------------------------------
 * **Jellyfin 12 plays in Transcoded playback.** Jellyfin 12 ships with its
