@@ -127,8 +127,8 @@ class TestAskingTheServer(unittest.TestCase):
 		self.assertIs(common.testServerConnectivity("[::1]:%d" % listener.port), True)
 
 	def test_settings_that_cannot_be_an_address_are_an_offline_server_and_not_a_crash(self):
-		# a label of 64 letters, an empty one, a port the settings allow
-		# (their limit is 65555) and the network does not
+		# a label of 64 letters, an empty one, a port the settings allowed
+		# (their limit was 65555 up to 0.1.28) and the network does not
 		for address in ("%s.example:443" % ("a" * 64), "jellyfin..example:443", ":443", "127.0.0.1:65555", "a host:443"):
 			self.resolve_nothing()
 			self.assertIs(common.testServerConnectivity(address), False, address)
@@ -166,6 +166,46 @@ class TestAskingTheServer(unittest.TestCase):
 		self.assertEqual(seen, [5])
 
 
+class TestAskingAServerSetUpByIp(unittest.TestCase):
+
+	def test_a_server_that_answers(self):
+		mock = MockEmby().start()
+		self.addCleanup(mock.stop)
+		self.assertIs(common.testPlexConnectivity("127.0.0.1", mock.port), True)
+
+	def test_nobody_listens(self):
+		self.assertIs(common.testPlexConnectivity("127.0.0.1", _closed_port()), False)
+
+	def test_a_port_that_does_not_exist_is_an_offline_server_and_not_a_crash(self):
+		opened = []
+		real = socket.socket
+
+		class Socket(real):
+			def __init__(self, *args, **kwargs):
+				real.__init__(self, *args, **kwargs)
+				self.closed = 0
+				opened.append(self)
+
+			def close(self):
+				self.closed += 1
+				real.close(self)
+
+		socket.socket = Socket
+		self.addCleanup(setattr, socket, "socket", real)
+		for port in (65536, 65555):
+			self.assertIs(common.testPlexConnectivity("127.0.0.1", port), False, port)
+		self.assertEqual([sock.closed for sock in opened], [1, 1])
+
+
+class TestThePortInTheSettings(unittest.TestCase):
+
+	def test_the_highest_one_is_the_highest_there_is(self):
+		"""The limit was 65555. OpenATV cuts what is typed down to the limit
+		(an 8 typed over the first digit of 08096 makes 88096), so a slip of
+		the remote left a port no connection can be opened to."""
+		self.assertEqual(helpers.make_server_config().port.limits, (1, 65535))
+
+
 class _Value(object):
 	def __init__(self, value):
 		self.value = value
@@ -174,7 +214,7 @@ class _Value(object):
 class TestEnteringAServer(unittest.TestCase):
 	"""The real checkServerState() of the main menu, on a stand-in for it."""
 
-	def enter(self, connectionType, online):
+	def enter(self, connectionType, online, port=443, wol=False, realCheck=False):
 		asked = []
 		with open(MAIN_MENU, "rb") as handle:
 			tree = ast.parse(handle.read())
@@ -189,14 +229,15 @@ class TestEnteringAServer(unittest.TestCase):
 
 		def byIp(ip, port):
 			asked.append(("ip", ip, port))
-			return online
+			return common.testPlexConnectivity(ip, port) if realCheck else online
 
 		scope = {"printl": lambda *args, **kwargs: None, "testServerConnectivity": byName,
 			"testPlexConnectivity": byIp, "DPS_ServerMenu": "DPS_ServerMenu"}
 		exec(compile(module, MAIN_MENU, "exec"), scope)
 
-		serverConfig = helpers.make_server_config(host="192.0.2.7", port=443)
+		serverConfig = helpers.make_server_config(host="192.0.2.7", port=port)
 		serverConfig.connectionType.value = connectionType
+		serverConfig.wol.value = wol
 		serverConfig.dns.value = "jellyfin.example"
 
 		shown = []
@@ -231,6 +272,13 @@ class TestEnteringAServer(unittest.TestCase):
 
 	def test_one_set_up_by_ip_is_asked_as_before(self):
 		self.assertEqual(self.enter("0", True), ([("ip", "192.0.2.7", 443)], ["DPS_ServerMenu"]))
+
+	def test_a_port_saved_under_the_old_limit_gets_the_dialog(self):
+		"""Only typing is cut down to the limit: a 65555 already in the
+		settings is loaded as it is, and its error reached enigma2."""
+		asked = [("ip", "192.0.2.7", 65555)]
+		self.assertEqual(self.enter("0", None, port=65555, realCheck=True), (asked, ["offline"]))
+		self.assertEqual(self.enter("0", None, port=65555, wol=True, realCheck=True), (asked, ["wake"]))
 
 
 class TestAnAutomaticServerThatIsOff(unittest.TestCase):

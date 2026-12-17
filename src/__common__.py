@@ -611,7 +611,9 @@ def testPlexConnectivity(ip, port):
 
 		printl2("", "__common__::testPlexConnectivity", "C")
 		return True
-	except socket.error as e:
+	except (socket.error, OverflowError) as e:
+		# OverflowError: a port past 65535, which the settings let through up to
+		# 0.1.28 and which is still loaded from there
 		printl2("Strange error creating socket: %s" % e, "__common__::testPlexConnectivity", "E")
 		sock.close()
 

@@ -185,7 +185,7 @@ def initServerEntryConfig():
 	config.plugins.dreamfin.Entries[i].connectionType = ConfigSelection(default="1", choices=[("0", _("IP")), ("1", _("DNS"))])
 	config.plugins.dreamfin.Entries[i].ip = ConfigIP(default=defaultIp)
 	config.plugins.dreamfin.Entries[i].dns = ConfigText(default="my.dns.url", visible_width=50, fixed_size=False)
-	config.plugins.dreamfin.Entries[i].port = ConfigInteger(default=defaultPort, limits=(1, 65555))
+	config.plugins.dreamfin.Entries[i].port = ConfigInteger(default=defaultPort, limits=(1, 65535))
 	config.plugins.dreamfin.Entries[i].playbackType = ConfigSelection(default="0", choices=[("0", _("Streamed")), ("1", _("Transcoded")), ("2", _("Direct Local"))])
 	config.plugins.dreamfin.Entries[i].loadExtraData = ConfigSelection(default="0", choices=[("0", "None"), ("1", "Server"), ("2", "YTTrailer")])
 
