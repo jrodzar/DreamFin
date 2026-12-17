@@ -82,7 +82,10 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 	selectedEntry = None
 	g_serverConfig = None
 
-	g_serverDataMenu = None
+	# empty lists and not None: what the keys work on when the server gives no
+	# sections (see onServerDataReady)
+	g_serverDataMenu = []
+	beforeFilterListViewList = []
 	currentService = None
 	plexInstance = None
 	selectionOverride = None

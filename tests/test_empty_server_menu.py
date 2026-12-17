@@ -1,0 +1,208 @@
+# -*- coding: utf-8 -*-
+"""A server that gives no sections leaves its menu empty, and usable.
+
+With "Summerize Sections" off the first menu of a server is the list of its
+sections. When that does not come, a message says why and the menu stays
+empty. What the menu falls back on was None then, or nothing at all: OK put
+that None in the list, and len(None) reached enigma2 - at once with the menu
+of the built-in skins, on the next up or down with a plain list - and so did
+the first number key, which filters a list that was never set.
+"""
+from __future__ import absolute_import
+
+import ast
+import os
+import unittest
+
+try:
+	from tests import helpers
+	from tests.test_main_menu_autostart import _class_node, _compile_methods
+except ImportError:  # direct invocation from the tests directory
+	import helpers
+	from test_main_menu_autostart import _class_node, _compile_methods
+
+SRC = os.path.join(helpers.REPO_ROOT, "src")
+
+
+class _Config(object):
+	class plugins(object):
+		class dreamfin(object):
+			pass
+
+
+class _MessageBox(object):
+	TYPE_INFO = 1
+
+
+NAMESPACE = {"printl": lambda *args, **kwargs: None, "_": lambda text: text, "PY2": False,
+	"config": _Config, "MessageBox": _MessageBox, "Plugin": None}
+
+
+def _class_of(fileName, className, names=None):
+	"""The methods of a class of the plugin, and the plain values it starts with."""
+	path = os.path.join(SRC, fileName)
+	node = _class_node(path, className)
+	body = dict((name, method) for name, method in _compile_methods(path, node, NAMESPACE).items()
+		if name != "__init__" and (names is None or name in names))
+	for statement in node.body:
+		if isinstance(statement, ast.Assign):
+			try:
+				value = ast.literal_eval(statement.value)
+			except ValueError:
+				continue
+			for target in statement.targets:
+				body[target.id] = value
+	return body
+
+
+class _Source(object):
+	"""OpenATV's List, as far as a menu goes: it holds what it is given."""
+
+	def __init__(self):
+		self.list = []
+		self.index = 0
+
+	def setList(self, entries):
+		self.list = entries
+
+	def getIndex(self):
+		return self.index
+
+	def setIndex(self, index):
+		self.index = index
+
+	def getCurrent(self):
+		return self.list[self.index] if self.list else None
+
+	def count(self):
+		return len(self.list)
+
+	def pageUp(self):
+		self.index = max(0, min(self.index - 10, self.count() - 1))
+
+	def pageDown(self):
+		self.index = max(0, min(self.index + 10, self.count() - 1))
+
+
+class _Widget(object):
+	def __init__(self):
+		self.text = None
+
+	def setText(self, text):
+		self.text = text
+
+	def setForegroundColorNum(self, number):
+		pass
+
+	def show(self):
+		pass
+
+	hide = show
+
+
+class _Backend(object):
+	def getLastErrorMessage(self):
+		return "HTTP response error: 401 Unauthorized"
+
+	def accentJustChanged(self):
+		return False
+
+
+class _Session(object):
+	def __init__(self):
+		self.messages = []
+
+	def open(self, screen, text, *args, **kwargs):
+		self.messages.append(text)
+
+
+class _Screen(dict):
+	def __init__(self, horizontal):
+		dict.__init__(self, menu=List())
+		for name in ("-2", "-1", "0", "+1", "+2", "number_key_popup"):
+			self[name] = _Widget()
+		self.g_horizontal_menu = horizontal
+		self.currentMenuDataDict, self.currentIndexDict = {}, {}
+		self.plexInstance, self.session = _Backend(), _Session()
+		self.closed = 0
+
+	def translatePositionToName(self, position):
+		return "%+d" % position if position else "0"
+
+	depth = 2
+
+	def startBusy(self):
+		pass
+
+	stopBusy = startBusy
+
+	def close(self, *args):
+		self.closed += 1
+
+
+List = type("DPS_List", (_Source,), _class_of("DP_ServerMenu.py", "DPS_List"))
+_body = _class_of("DPH_ScreenHelper.py", "DPH_Filter", ("filter",))
+_body.update(_class_of("DPH_MovingLabel.py", "DPH_HorizontalMenu", ("refreshOrientationHorMenu", "hideUnusedElementsFromMenu")))
+_body.update(_class_of("DP_ServerMenu.py", "DPS_ServerMenu"))
+ServerMenu = type("DPS_ServerMenu", (_Screen,), _body)
+
+
+class TestAServerWithoutSections(unittest.TestCase):
+
+	def menu(self, horizontal, data=(), error=None):
+		screen = ServerMenu(horizontal)
+		screen.onServerDataReady(list(data) if data is not None else None, error, initialLoad=True)
+		return screen
+
+	def each(self):
+		"""Both kinds of menu, left empty by an answer without sections and
+		by a request that failed in the thread."""
+		for horizontal in (True, False):
+			for data, error in (((), None), (None, RuntimeError("no answer"))):
+				screen = self.menu(horizontal, data, error)
+				self.assertEqual(len(screen.session.messages), 1)
+				yield screen
+
+	def test_ok_does_nothing(self):
+		for screen in self.each():
+			for _press in range(3):
+				screen.okbuttonClick()
+			self.assertEqual((screen["menu"].list, screen.menuStep, screen.closed), ([], 0, 0))
+
+	def test_nor_do_the_arrows_before_or_after_it(self):
+		for screen in self.each():
+			for _round in range(2):
+				for key in (screen.up, screen.down, screen.left, screen.right):
+					key()
+				screen.okbuttonClick()
+			self.assertEqual((screen["menu"].list, screen.closed), ([], 0))
+
+	def test_nor_do_the_number_keys(self):
+		for screen in self.each():
+			for character in ("A", " ", "0"):
+				screen.onNumberKeyLastChar = character
+				screen.filter()
+			self.assertEqual((screen["menu"].list, screen.closed), ([], 0))
+
+	def test_exit_leaves_at_once(self):
+		for screen in self.each():
+			screen.okbuttonClick()
+			screen.cancel()
+			self.assertEqual(screen.closed, 1)
+
+	def test_the_horizontal_menu_says_there_is_nothing(self):
+		screen = self.menu(True)
+		screen.okbuttonClick()
+		self.assertEqual(screen["0"].text, "no Data")
+
+	def test_one_server_s_sections_are_not_the_next_one_s(self):
+		"""What the empty menu falls back on belongs to no screen."""
+		full = self.menu(True, [("Movies", 1), ("Shows", 2)])
+		self.assertEqual(full["menu"].list, [("Movies", 1), ("Shows", 2)])
+		empty = self.menu(True)
+		empty.okbuttonClick()
+		self.assertEqual(empty["menu"].list, [])
+
+
+if __name__ == "__main__":
+	unittest.main()
