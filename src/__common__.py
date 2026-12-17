@@ -545,6 +545,48 @@ def testInetConnectivity(target="https://www.google.com"):
 #===============================================================================
 
 
+def testServerConnectivity(address):
+	"""
+	test if something accepts a connection at the server's own address
+
+	The connection is opened the way EmbyLibrary opens its own (an
+	HTTPConnection on "host:port"), so an address that works there works
+	here - IPv6 ones included. Nothing is sent: accepting the connection is
+	enough, whatever the server would answer to a request. 5 seconds, as for a
+	server set up by IP; the main loop waits for it.
+
+	@param address: e.g. jellyfin.example.com:443
+	@return: bool
+	"""
+	printl2("", "__common__::testServerConnectivity", "S")
+
+	import socket
+
+	try:
+		from http.client import HTTPConnection, HTTPException
+	except ImportError:
+		from httplib import HTTPConnection, HTTPException
+
+	try:
+		connection = HTTPConnection(address, timeout=5)
+		connection.connect()
+		connection.close()
+
+		printl2("", "__common__::testServerConnectivity", "C")
+		return True
+	except (socket.error, HTTPException, ValueError, OverflowError) as e:
+		# beyond the network's own errors: a name that cannot be one, a port
+		# past 65535
+		printl2("no connection to the server: %s" % e, "__common__::testServerConnectivity", "W")
+
+		printl2("", "__common__::testServerConnectivity", "C")
+		return False
+
+#===============================================================================
+#
+#===============================================================================
+
+
 def testPlexConnectivity(ip, port):
 	"""
 	test if the plex server is online on the specified port
