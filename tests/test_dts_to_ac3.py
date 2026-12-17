@@ -13,6 +13,8 @@ servers on 2026-12-12:
   * when it is made - Streamed only, the track about to play is DTS, and a
     video codec a box reads out of an MPEG-TS (Emby "copies" av1, vp9 and
     mpeg4 in there too);
+  * for which files - every one, or only transport streams: there are boxes
+    that play DTS out of an .mkv and not out of a .ts (issue #2, 2026-12-16);
   * which variant of the master playlist is played - for an HDR source
     Jellyfin lists the copy FIRST and two re-encoded SDR fall-backs after it;
   * the guard - a few seconds in, the player asks the server whether it
@@ -394,6 +396,86 @@ class TestWhichVideo(DtsTestCase):
 	def test_a_title_with_no_video_stream(self):
 		detail = _title(MOVIE_ID, _source("src-0", [_audio(1, "dts", "English DTS 5.1", default=True)], defaultAudio=1))
 		self.assertPlaysTheOriginalFile(self.play(detail))
+
+
+def _in(container, detail, path=None, version=0):
+	"""The same title in another container, the way a server tells it."""
+	source = detail["MediaSources"][version]
+	source.pop("Container", None)
+	if container is not None:
+		source["Container"] = container
+	if path is not None:
+		source["Path"] = path
+	return detail
+
+
+class TestEveryFileUnlessToldOtherwise(DtsTestCase):
+
+	def test_the_option_covers_every_container_by_default(self):
+		self.assertEqual(helpers.make_server_config().dtsToAc3Files.value, "all")
+		for itemId, container in (("901", "mkv"), ("902", "mpegts"), ("903", "mp4"), ("904", None)):
+			self.master(ONE_VARIANT, itemId)
+			self.assertConverts(self.play(_in(container, dts_title(itemId=itemId))), itemId)
+
+	def test_an_entry_saved_before_there_was_a_choice_keeps_converting_them_all(self):
+		class _Older(object):
+			class dtsToAc3(object):
+				value = True
+
+		self.play(_in("mkv", dts_title()))
+		self.lib.g_serverConfig = _Older()
+		self.assertIsNotNone(self.lib._audioOnlyPlan())
+
+
+class TestOnlyTransportStreams(DtsTestCase):
+	"""'only .ts and .m2ts files': the others play as they are."""
+
+	def setUp(self):
+		DtsTestCase.setUp(self)
+		self.lib.g_serverConfig.dtsToAc3Files.value = "ts"
+
+	def test_a_transport_stream_by_either_servers_name_for_it(self):
+		# the very same files: "mpegts" on Emby 4.10, "ts" on Jellyfin 12.4
+		for itemId, container in (("911", "mpegts"), ("912", "ts"), ("913", "m2ts"), ("914", "mts"), ("915", "TS"), ("916", "ts,mpegts")):
+			self.master(ONE_VARIANT, itemId)
+			self.assertConverts(self.play(_in(container, dts_title(itemId=itemId))), itemId)
+
+	def test_the_rest_play_the_original_file(self):
+		for itemId, container in (("921", "mkv"), ("922", "mp4"), ("923", "mov,mp4,m4a,3gp,3g2,mj2"), ("924", "avi"), ("925", "mpeg")):
+			self.assertPlaysTheOriginalFile(self.play(_in(container, dts_title(itemId=itemId))), itemId)
+
+	def test_the_extension_speaks_when_the_server_names_no_container(self):
+		for itemId, container, path in (("931", None, "/films/a film.ts"), ("932", "", "\\\\nas\\films\\A.Film.M2TS")):
+			self.master(ONE_VARIANT, itemId)
+			self.assertConverts(self.play(_in(container, dts_title(itemId=itemId), path)), itemId)
+		for itemId, container, path in (("933", None, "/films/a film.mkv"), ("934", None, "/films.ts/a film"), ("935", None, None)):
+			self.assertPlaysTheOriginalFile(self.play(_in(container, dts_title(itemId=itemId), path)), itemId)
+
+	def test_and_only_then(self):
+		self.assertPlaysTheOriginalFile(self.play(_in("mkv", dts_title(), "/films/a film.ts")))
+
+	def test_it_goes_by_the_version_that_is_played(self):
+		def both():
+			return _title(MOVIE_ID,
+				dict(_source("src-mkv", [_video("h264"), _audio(1, "dts", "DTS", default=True)], 1), Container="mkv"),
+				dict(_source("src-ts", [_video("h264"), _audio(1, "dts", "DTS", default=True)], 1), Container="mpegts"))
+
+		self.assertPlaysTheOriginalFile(self.play(both(), version=0))
+		q = self.assertConverts(self.play(both(), version=1))
+		self.assertEqual(q.get("MediaSourceId"), ["src-ts"])
+
+	def test_it_still_takes_a_dts_track_and_a_video_to_copy(self):
+		self.assertPlaysTheOriginalFile(self.play(_in("ts", ac3_first_title())))
+		self.assertPlaysTheOriginalFile(self.play(_in("ts", dts_title("vc1", OTHER_ID))), OTHER_ID)
+
+
+class TestOnlyTransportStreamsWithTheOptionOff(DtsTestCase):
+
+	OPTION = False
+
+	def test_nothing_is_converted(self):
+		self.lib.g_serverConfig.dtsToAc3Files.value = "ts"
+		self.assertPlaysTheOriginalFile(self.play(_in("ts", dts_title())))
 
 
 class TestNeverForExtras(DtsTestCase):
@@ -846,10 +928,61 @@ class TestTheSetting(unittest.TestCase):
 	def test_it_is_offered_for_streamed_playback_only(self):
 		with open(SERVER, "rb") as handle:
 			text = handle.read().decode("utf-8")
-		self.assertEqual(text.count("self.current.dtsToAc3"), 1)
+		self.assertEqual(len(re.findall(r"self\.current\.dtsToAc3, ", text)), 1)
 		streamed = text.index('if self.current.playbackType.value == "0":')
 		transcoded = text.index('elif self.current.playbackType.value == "1":')
 		self.assertTrue(streamed < text.index("self.current.dtsToAc3") < transcoded)
+
+	def rows(self, **settings):
+		"""[(label, setting, hint)] the real createSetup() puts on the screen."""
+		with open(SERVER, "rb") as handle:
+			tree = ast.parse(handle.read())
+		method = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "createSetup"]
+		self.assertEqual(len(method), 1)
+		module = ast.parse("")
+		module.body = method
+		scope = {"printl": lambda *args, **kwargs: None, "_": lambda text: text,
+			"config": helpers.get_config(), "getConfigListEntry": lambda *row: row}
+		exec(compile(module, SERVER, "exec"), scope)
+
+		class _Widget(object):
+			list = None
+
+			class l(object):
+				setList = staticmethod(lambda rows: None)
+
+		class _Screen(object):
+			createSetup = scope["createSetup"]
+			current = helpers.make_server_config(**settings)
+			widgets = {"config": _Widget()}
+			__getitem__ = lambda self, key: self.widgets[key]
+			addIpSettings = setKeyNames = lambda self: None
+
+		screen = _Screen()
+		screen.createSetup()
+		return screen.current, screen.widgets["config"].list
+
+	def test_which_files_is_asked_only_once_the_option_is_on_and_right_below_it(self):
+		for settings, offered in (
+				(dict(playbackType="0", dtsToAc3=True), True),
+				(dict(playbackType="0", dtsToAc3=False), False),
+				(dict(playbackType="1", dtsToAc3=True), False),
+				(dict(playbackType="2", dtsToAc3=True), False)):
+			current, rows = self.rows(**settings)
+			settingsShown = [row[1] for row in rows]
+			self.assertEqual(current.dtsToAc3Files in settingsShown, offered, settings)
+			if offered:
+				self.assertEqual(settingsShown.index(current.dtsToAc3Files), settingsShown.index(current.dtsToAc3) + 1)
+
+	def test_its_choices_are_the_two_the_backend_knows(self):
+		self.assertEqual([key for key, _label in helpers.make_server_config().dtsToAc3Files.choices], ["all", "ts"])
+
+	def test_spanish_has_every_word_of_it(self):
+		entries = dict(_po_entries(os.path.join(PO, "es.po")))
+		current, rows = self.rows(playbackType="0", dtsToAc3=True)
+		label, _setting, hint = [row for row in rows if row[1] is current.dtsToAc3Files][0]
+		for text in [label, hint] + [text for _key, text in current.dtsToAc3Files.choices]:
+			self.assertTrue(entries.get(text, "").strip(), text)
 
 
 def _po_entries(path):

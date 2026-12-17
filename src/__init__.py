@@ -219,6 +219,9 @@ def initServerEntryConfig():
 	# for the boxes that play no sound on DTS: the server converts that track
 	# to AC3 and copies the video (EmbyLibrary.audioOnlyTranscode)
 	config.plugins.dreamfin.Entries[i].dtsToAc3 = ConfigYesNo(default=False)
+	# a setting of its own and not a third value of the one above, so an entry
+	# saved with the option on stays as it is: on, for every file
+	config.plugins.dreamfin.Entries[i].dtsToAc3Files = ConfigSelection(default="all", choices=[("all", _("all files")), ("ts", _("only .ts and .m2ts files"))])
 
 	# TRANSCODED
 	config.plugins.dreamfin.Entries[i].universalTranscoder = ConfigYesNo(default=True)

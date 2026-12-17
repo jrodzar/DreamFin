@@ -1941,6 +1941,18 @@ msgstr " >> Convertir el audio DTS a AC3"
 msgid "For receivers that play no sound on DTS tracks: the server converts only the audio to AC3 and copies the video untouched (H.264, HEVC and MPEG-2 only). The stream then carries a single audio track - the one picked with the Audio key before playing, else the server's default - and no embedded subtitles."
 msgstr "Para receptores que no dan sonido con las pistas DTS: el servidor convierte solo el audio a AC3 y copia el vídeo sin tocarlo (solo H.264, HEVC y MPEG-2). La emisión lleva entonces una única pista de audio - la elegida con la tecla Audio antes de reproducir o, si no, la predeterminada del servidor - y ningún subtítulo incrustado."
 
+msgid " >>> Files to convert"
+msgstr " >>> Ficheros que se convierten"
+
+msgid "all files"
+msgstr "todos"
+
+msgid "only .ts and .m2ts files"
+msgstr "solo los .ts y .m2ts"
+
+msgid "Choose only .ts and .m2ts files if this receiver already plays DTS sound in other files, such as .mkv: those then play as they are, with their original DTS track."
+msgstr "Elige solo los .ts y .m2ts si este receptor ya da sonido DTS en otros ficheros, como los .mkv: esos se reproducen entonces tal cual, con su pista DTS original."
+
 msgid "The server is converting the video of this title instead of copying it, so playback was stopped.\nPlay it with the Transcoded playback type, or turn off 'Convert DTS audio to AC3' for this server."
 msgstr "El servidor está convirtiendo el vídeo de este título en vez de copiarlo, así que se ha detenido la reproducción.\nReprodúcelo con el tipo de reproducción Transcodificado, o desactiva 'Convertir el audio DTS a AC3' en este servidor."
 

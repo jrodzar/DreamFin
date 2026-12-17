@@ -24,6 +24,7 @@ GNU General Public License for more details.
 #===============================================================================
 import errno
 import json
+import os
 import socket
 import ssl
 import sys
@@ -151,6 +152,10 @@ TOKEN_QUERY_NAMES = ("api_key", "ApiKey")
 # out of a TS.
 DTS_CODECS = ("dts",)
 COPYABLE_VIDEO_CODECS = ("h264", "hevc", "mpeg2video")
+# what the servers call the container of a .ts file: Emby 4.10 says "mpegts"
+# and Jellyfin 12.4 "ts" for the very same files (measured 2026-12-17). The
+# others are the names a Blu-ray stream goes by; no server was asked for those
+TRANSPORT_STREAM_CONTAINERS = ("ts", "mpegts", "m2ts", "mts")
 # subtitle tracks that are text: the server hands any of them over as a
 # SubRip file (/Videos/<id>/<source>/Subtitles/<Index>/Stream.srt), whatever
 # they are in the file - ASS included, which OpenATV 7.6 and 8.0 no longer
@@ -2257,6 +2262,18 @@ class EmbyLibrary(object):
 	def _dtsToAc3(self):
 		return bool(getattr(self.g_serverConfig, "dtsToAc3", _emptyConfig(False)).value)
 
+	def _dtsOnlyInTransportStreams(self):
+		return str(getattr(self.g_serverConfig, "dtsToAc3Files", _emptyConfig("all")).value) == "ts"
+
+	@staticmethod
+	def _isTransportStream(source):
+		"""Whether this MediaSource is an MPEG transport stream: by the container
+		the server names, or by the file's extension when it names none."""
+		container = jsonToStr(source.get("Container")).lower()
+		if not container:
+			container = os.path.splitext(jsonToStr(source.get("Path")))[1].lower().lstrip(".")
+		return any(name.strip() in TRANSPORT_STREAM_CONTAINERS for name in container.split(","))
+
 	def _playingSource(self):
 		"""The MediaSource about to play - the version picked in its dialog -
 		or None when the title's detail is not at hand."""
@@ -2369,8 +2386,9 @@ class EmbyLibrary(object):
 	def _audioOnlyPlan(self, isExtraData=False):
 		"""(video codec, audio stream Index) when this playback is to be
 		served with its video copied and its DTS track converted, else None:
-		Streamed playback only, the option on, the track about to play is
-		DTS, and a video codec the box reads out of an MPEG-TS."""
+		Streamed playback only, the option on (and on for this kind of file),
+		the track about to play is DTS, and a video codec the box reads out of
+		an MPEG-TS."""
 		if isExtraData or self.g_stream != "1" or self.g_transcode == "true" or not self._dtsToAc3():
 			return None
 		source = self._playingSource()
@@ -2378,6 +2396,9 @@ class EmbyLibrary(object):
 			return None
 		audio = self._audioStreamToPlay(source)
 		if audio is None or jsonToStr(audio.get("Codec")).lower() not in DTS_CODECS:
+			return None
+		if self._dtsOnlyInTransportStreams() and not self._isTransportStream(source):
+			printl("DTS track, but the option is for transport streams only and this is '%s': playing the original file" % jsonToStr(source.get("Container")), self, "I")
 			return None
 		video = self._streamsOf(source, "Video")
 		videoCodec = jsonToStr(video[0].get("Codec")).lower() if video else ""

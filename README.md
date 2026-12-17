@@ -46,7 +46,8 @@ What it does
   server exposes them.
   For receivers that play no sound on DTS tracks, a per-server option
   (*Convert DTS audio to AC3*, Streamed playback) has the server convert
-  just that track and copy the video untouched.
+  just that track and copy the video untouched - for every file, or only for
+  `.ts` and `.m2ts` ones, if the receiver plays DTS out of the others.
   In *Streamed* playback a text subtitle picked in the subtitle dialog
   (SubRip, ASS, ...) is handed to the receiver's player as a subtitle file of
   its own, so it shows without transcoding. Picture subtitles (PGS, VobSub)
