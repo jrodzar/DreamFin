@@ -298,5 +298,38 @@ class TestNoTranslatedSentinel(unittest.TestCase):
 			"above proves nothing" % (len(marked), len(compared)))
 
 
+class TestThePluginsOwnCatalogue(unittest.TestCase):
+	"""enigma2 has a `_` of its own among the builtins. A module that marks a
+	string without importing the plugin's asks the catalogue of the image, which
+	does not have it: the string stays in English and nothing complains. "no
+	Data", in the horizontal menu, shipped that way with three translations."""
+
+	def test_a_module_that_marks_strings_imports_the_plugin_s_function(self):
+		marking, offenders = 0, []
+		for name in sorted(os.listdir(SRC)):
+			if not name.endswith(".py"):
+				continue
+			with open(os.path.join(SRC, name), "rb") as handle:
+				tree = ast.parse(handle.read(), filename=name)
+
+			lines, owned = [], False
+			for node in ast.walk(tree):
+				if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_":
+					lines.append(node.lineno)
+				elif isinstance(node, ast.ImportFrom) and node.module == "__init__" and node.level == 1:
+					owned = owned or any(alias.name == "_" and alias.asname is None for alias in node.names)
+				elif isinstance(node, ast.FunctionDef) and node.name == "_":
+					owned = True
+			if lines:
+				marking += 1
+				if not owned:
+					offenders.append("%s:%d" % (name, min(lines)))
+
+		self.assertEqual([], offenders, "strings marked with the image's _() instead of the "
+			"plugin's: " + ", ".join(offenders) + ". Add `from .__init__ import _`.")
+		self.assertGreaterEqual(marking, 10, "only %d modules with marked strings: the walk has "
+			"stopped matching and the assertion above proves nothing" % marking)
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -7,6 +7,10 @@ empty. What the menu falls back on was None then, or nothing at all: OK put
 that None in the list, and len(None) reached enigma2 - at once with the menu
 of the built-in skins, on the next up or down with a plain list - and so did
 the first number key, which filters a list that was never set.
+
+With it on, the first menu is the kinds of section, made without asking the
+server. The list of one kind can fail to come as well: the menu stays on the
+kinds, and each OK that failed had cost one more EXIT to leave.
 """
 from __future__ import absolute_import
 
@@ -27,7 +31,21 @@ SRC = os.path.join(helpers.REPO_ROOT, "src")
 class _Config(object):
 	class plugins(object):
 		class dreamfin(object):
-			pass
+			class summerizeSections(object):
+				value = True
+
+
+class _Plugin(object):
+	MENU_MOVIES, MENU_TVSHOWS, MENU_MUSIC, MENU_FILTER, MENU_SERVERFILTER = range(5)
+
+
+def _run_at_once(work, onDone):
+	"""runInThread() without the thread."""
+	try:
+		result, error = work(), None
+	except Exception as e:
+		result, error = None, e
+	onDone(result, error)
 
 
 class _MessageBox(object):
@@ -35,7 +53,7 @@ class _MessageBox(object):
 
 
 NAMESPACE = {"printl": lambda *args, **kwargs: None, "_": lambda text: text, "PY2": False,
-	"config": _Config, "MessageBox": _MessageBox, "Plugin": None}
+	"config": _Config, "MessageBox": _MessageBox, "Plugin": _Plugin, "runInThread": _run_at_once}
 
 
 def _class_of(fileName, className, names=None):
@@ -101,6 +119,16 @@ class _Widget(object):
 
 
 class _Backend(object):
+	sections = ()  # what the server answers for one kind: rows, or an error
+
+	def getAllSections(self, myFilter=None, serverFilterActive=False):
+		if isinstance(self.sections, Exception):
+			raise self.sections
+		return list(self.sections)
+
+	def getSectionFilter(self, entryData):
+		return self.getAllSections()
+
 	def getLastErrorMessage(self):
 		return "HTTP response error: 401 Unauthorized"
 
@@ -202,6 +230,69 @@ class TestAServerWithoutSections(unittest.TestCase):
 		empty = self.menu(True)
 		empty.okbuttonClick()
 		self.assertEqual(empty["menu"].list, [])
+
+
+KINDS = [("Movies", _Plugin.MENU_MOVIES), ("Tv Shows", _Plugin.MENU_TVSHOWS), ("Music", _Plugin.MENU_MUSIC)]
+FILMS = [("Films", _Plugin.MENU_FILTER, None, {}), ("Documentaries", _Plugin.MENU_FILTER, None, {})]
+FILTERS = [("Genre", _Plugin.MENU_SERVERFILTER, None, {"myCurrentFilterData": None, "serverName": "test"})]
+
+
+class TestAKindThatDoesNotCome(unittest.TestCase):
+
+	def each(self):
+		for horizontal in (True, False):
+			for answer in ((), RuntimeError("no answer")):
+				screen = ServerMenu(horizontal)
+				screen.onServerDataReady(KINDS, None, initialLoad=True)
+				screen.plexInstance.sections = answer
+				yield screen
+
+	def test_one_exit_leaves_however_many_tries_there_were(self):
+		for kind in range(len(KINDS)):
+			for tries in (1, 3):
+				for screen in self.each():
+					screen["menu"].setIndex(kind)
+					for _press in range(tries):
+						screen.okbuttonClick()
+					self.assertEqual(len(screen.session.messages), tries)
+					self.assertEqual((screen["menu"].list, screen["menu"].index, screen.closed), (KINDS, kind, 0))
+					screen.cancel()
+					self.assertEqual(screen.closed, 1)
+
+	def test_the_next_try_that_answers_is_one_level_down(self):
+		for screen in self.each():
+			screen.okbuttonClick()
+			screen.plexInstance.sections = FILMS
+			screen.okbuttonClick()
+			self.assertEqual(screen["menu"].list, FILMS)
+			screen.cancel()
+			self.assertEqual((screen["menu"].list, screen.closed), (KINDS, 0))
+			screen.cancel()
+			self.assertEqual(screen.closed, 1)
+
+	def test_and_the_levels_below_are_as_before(self):
+		"""The filters of a section: their own answer already stepped back."""
+		for screen in self.each():
+			failure, screen.plexInstance.sections = screen.plexInstance.sections, FILMS
+			screen.okbuttonClick()
+			screen.plexInstance.sections = failure
+			for _press in range(2):
+				screen.okbuttonClick()
+			self.assertEqual((screen["menu"].list, screen.closed), (FILMS, 0))
+			screen.cancel()
+			self.assertEqual((screen["menu"].list, screen.closed), (KINDS, 0))
+
+	def test_one_that_fails_further_down_goes_back_one_level_only(self):
+		for screen in self.each():
+			failure = screen.plexInstance.sections
+			for screen.plexInstance.sections in (FILMS, FILTERS, failure, failure):
+				screen.okbuttonClick()
+			self.assertEqual(screen["menu"].list, FILTERS)
+			for level in (FILMS, KINDS):
+				screen.cancel()
+				self.assertEqual((screen["menu"].list, screen.closed), (level, 0))
+			screen.cancel()
+			self.assertEqual(screen.closed, 1)
 
 
 if __name__ == "__main__":
