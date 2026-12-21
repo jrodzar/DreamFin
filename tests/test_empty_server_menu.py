@@ -153,6 +153,7 @@ class _Screen(dict):
 		self.currentMenuDataDict, self.currentIndexDict = {}, {}
 		self.plexInstance, self.session = _Backend(), _Session()
 		self.closed = 0
+		self.titles = []
 
 	def translatePositionToName(self, position):
 		return "%+d" % position if position else "0"
@@ -163,6 +164,9 @@ class _Screen(dict):
 		pass
 
 	stopBusy = startBusy
+
+	def setTitle(self, title):
+		self.titles.append(title)
 
 	def close(self, *args):
 		self.closed += 1
@@ -293,6 +297,26 @@ class TestAKindThatDoesNotCome(unittest.TestCase):
 				self.assertEqual((screen["menu"].list, screen.closed), (level, 0))
 			screen.cancel()
 			self.assertEqual(screen.closed, 1)
+
+
+class TestTheTitleSaysItIsLoading(unittest.TestCase):
+	"""The spinner is drawn on the lists only, and a slow server took its time
+	with nothing on the screen to say that OK had been taken."""
+
+	def test_while_the_answer_is_on_its_way_and_not_after_it(self):
+		for answer in (FILMS, (), RuntimeError("no answer")):
+			for ask in (lambda screen: screen.getServerData(), lambda screen: screen.getServerData("movies"),
+					lambda screen: screen.getFilterData({})):
+				screen = ServerMenu(False)
+				asked = []
+				screen.plexInstance.sections = answer
+				screen.plexInstance.getSectionTypes = screen.plexInstance.getAllSections
+				whatItSays = screen.plexInstance.getAllSections
+				screen.plexInstance.getAllSections = screen.plexInstance.getSectionTypes = \
+					lambda *args, **kwargs: (asked.append(list(screen.titles)), whatItSays())[1]
+				ask(screen)
+				self.assertEqual(asked, [["Loading..."]])
+				self.assertEqual(screen.titles, ["Loading...", "Server Menu"])
 
 
 if __name__ == "__main__":

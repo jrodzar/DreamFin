@@ -471,6 +471,8 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 			self.onServerDataReady(serverData, error, initialLoad)
 
 		self.startBusy()
+		# no skin of ours draws the busy widget on this screen: the title says it
+		self.setTitle(_("Loading..."))
 		runInThread(work, onDone, screen=self)
 
 		printl("", self, "C")
@@ -482,6 +484,7 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 		printl("", self, "S")
 
 		self.stopBusy()
+		self.setTitle(_("Server Menu"))
 
 		if error is not None:
 			printl("error while loading server data: " + str(error), self, "E")
@@ -525,6 +528,7 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 		printl("", self, "S")
 
 		self.startBusy()
+		self.setTitle(_("Loading..."))
 		runInThread(lambda: self.plexInstance.getSectionFilter(entryData), self.onFilterDataReady, screen=self)
 
 		printl("", self, "C")
@@ -536,6 +540,7 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 		printl("", self, "S")
 
 		self.stopBusy()
+		self.setTitle(_("Server Menu"))
 
 		if error is not None:
 			printl("error while loading filter data: " + str(error), self, "E")
