@@ -93,6 +93,7 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 	menuStep = 0  # vaule how many steps we made to restore navigation data
 	currentMenuDataDict = {}
 	currentIndexDict = {}
+	pendingLoad = None  # the request on its way, until its answer is shown or EXIT drops it
 
 	#===========================================================================
 	#
@@ -220,6 +221,13 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 	#===============================================================
 	def okbuttonClick(self):
 		printl("", self, "S")
+
+		if self.pendingLoad is not None:
+			# the answer to the last OK is still on its way: a second request
+			# would count one more level, and one more EXIT to leave
+			printl("still loading, OK ignored", self, "D")
+			printl("", self, "C")
+			return
 
 		self.currentMenuDataDict[self.menuStep] = self.g_serverDataMenu
 		printl("currentMenuDataDict: " + str(self.currentMenuDataDict), self, "D")
@@ -429,6 +437,16 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 	#===========================================================================
 	def cancel(self):
 		printl("", self, "S")
+
+		if self.pendingLoad is not None:
+			# EXIT before the answer came: the screen still shows the list the
+			# request started from, and goes back to it as if OK had not been
+			# pressed. The answer is dropped when it comes: shown, it would
+			# change the list under a level count that no longer matches it.
+			self.pendingLoad = None
+			self.stopBusy()
+			self.setTitle(_("Server Menu"))
+
 		self.menuStep -= 1
 		printl("menuStep: " + str(self.menuStep), self, "D")
 
@@ -467,7 +485,13 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 				return self.plexInstance.getSectionTypes()
 			return self.plexInstance.getAllSections(myFilter=filterBy, serverFilterActive=serverFilterActive)
 
+		load = self.pendingLoad = object()
+
 		def onDone(serverData, error):
+			if self.pendingLoad is not load:
+				printl("EXIT dropped this request, its answer is ignored", self, "D")
+				return
+			self.pendingLoad = None
 			self.onServerDataReady(serverData, error, initialLoad)
 
 		self.startBusy()
@@ -527,9 +551,18 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 	def getFilterData(self, entryData):
 		printl("", self, "S")
 
+		load = self.pendingLoad = object()
+
+		def onDone(menuData, error):
+			if self.pendingLoad is not load:
+				printl("EXIT dropped this request, its answer is ignored", self, "D")
+				return
+			self.pendingLoad = None
+			self.onFilterDataReady(menuData, error)
+
 		self.startBusy()
 		self.setTitle(_("Loading..."))
-		runInThread(lambda: self.plexInstance.getSectionFilter(entryData), self.onFilterDataReady, screen=self)
+		runInThread(lambda: self.plexInstance.getSectionFilter(entryData), onDone, screen=self)
 
 		printl("", self, "C")
 

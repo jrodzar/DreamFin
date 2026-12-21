@@ -56,11 +56,11 @@ NAMESPACE = {"printl": lambda *args, **kwargs: None, "_": lambda text: text, "PY
 	"config": _Config, "MessageBox": _MessageBox, "Plugin": _Plugin, "runInThread": _run_at_once}
 
 
-def _class_of(fileName, className, names=None):
+def _class_of(fileName, className, names=None, namespace=None):
 	"""The methods of a class of the plugin, and the plain values it starts with."""
 	path = os.path.join(SRC, fileName)
 	node = _class_node(path, className)
-	body = dict((name, method) for name, method in _compile_methods(path, node, NAMESPACE).items()
+	body = dict((name, method) for name, method in _compile_methods(path, node, namespace or NAMESPACE).items()
 		if name != "__init__" and (names is None or name in names))
 	for statement in node.body:
 		if isinstance(statement, ast.Assign):
