@@ -586,7 +586,7 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 				count, options, extraServer = mediaOptions
 				self.selectMedia(count, options, extraServer)
 
-			runInThread(work, onDone)
+			runInThread(work, onDone, screen=self)
 
 		elif self.serverConfig.loadExtraData.value == "2":
 			try:
@@ -758,7 +758,7 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 				url = plexInstance.getItemUrl(entryData["ratingKey"])
 				# fetch off the main loop, then patch the row in the callback
 				runInThread(lambda: plexInstance.getMoviesFromSection(url),
-						lambda result, error: self.applyRefreshedViewState(entryData, result, error))
+						lambda result, error: self.applyRefreshedViewState(entryData, result, error), screen=self)
 
 			self._viewStateAttempts -= 1
 			if self._viewStateAttempts > 0:
@@ -1843,7 +1843,7 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 				pass
 		self.startBusy()
 
-		runInThread(lambda: self.loadLibrary(entryData, forceUpdate), self.onLibraryLoaded)
+		runInThread(lambda: self.loadLibrary(entryData, forceUpdate), self.onLibraryLoaded, screen=self)
 
 		printl("", self, "C")
 
@@ -2095,7 +2095,7 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 
 			# off the main loop; repaint in the callback if still the current item
 			runInThread(lambda: plexInstance.getMoviesFromSection(url),
-					lambda result, error: self.applyFullDetail(ratingKey, result, error))
+					lambda result, error: self.applyFullDetail(ratingKey, result, error), screen=self)
 		except Exception as e:
 			printl("could not schedule full detail load: " + str(e), self, "W")
 
@@ -2793,7 +2793,7 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 					printl("delete failed: " + str(error), self, "E")
 				self.getViewListData()
 
-			runInThread(lambda: Singleton().getBackendInstance().deleteItem(self.contextItemId), onDeleted)
+			runInThread(lambda: Singleton().getBackendInstance().deleteItem(self.contextItemId), onDeleted, screen=self)
 		else:
 			self.session.open(MessageBox, _("Deleting aborted!"), MessageBox.TYPE_INFO)
 
@@ -2844,7 +2844,7 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 			self.lastPlayedTheme = theme
 			printl("theme (series id): " + str(theme), self, "D")
 			runInThread(lambda: Singleton().getBackendInstance().getThemeUrl(theme),
-					self.onThemeUrlReady)
+					self.onThemeUrlReady, screen=self)
 		else:
 			printl("not starting theme for the same show again", self, "D")
 
@@ -2999,7 +2999,7 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 		def onDone(ok, error):
 			onReady(bool(ok) and error is None)
 
-		runInThread(work, onDone)
+		runInThread(work, onDone, screen=self)
 
 	#==============================================================================
 	#

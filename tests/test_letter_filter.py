@@ -118,7 +118,7 @@ def _printl(string, parent=None, dmode="U", *args, **kwargs):
 		SWALLOWED.append(str(string))
 
 
-def _run_in_thread(fetch, callback):
+def _run_in_thread(fetch, callback, screen=None):
 	PENDING.append((fetch, callback))
 
 

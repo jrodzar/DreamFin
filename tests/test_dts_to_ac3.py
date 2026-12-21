@@ -754,7 +754,7 @@ class _GuardTest(unittest.TestCase):
 			"Notifications": _Notifications,
 			"MessageBox": _MessageBox,
 			"eTimer": _eTimer,
-			"runInThread": lambda work, onDone: test.threads.append((work, onDone)),
+			"runInThread": lambda work, onDone, screen=None: test.threads.append((work, onDone)),
 			"printl": lambda *args, **kwargs: None,
 			"_": lambda text: text,
 		})

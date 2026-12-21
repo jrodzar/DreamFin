@@ -39,7 +39,7 @@ class _Plugin(object):
 	MENU_MOVIES, MENU_TVSHOWS, MENU_MUSIC, MENU_FILTER, MENU_SERVERFILTER = range(5)
 
 
-def _run_at_once(work, onDone):
+def _run_at_once(work, onDone, screen=None):
 	"""runInThread() without the thread."""
 	try:
 		result, error = work(), None

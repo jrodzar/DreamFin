@@ -471,7 +471,7 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 			self.onServerDataReady(serverData, error, initialLoad)
 
 		self.startBusy()
-		runInThread(work, onDone)
+		runInThread(work, onDone, screen=self)
 
 		printl("", self, "C")
 
@@ -525,7 +525,7 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 		printl("", self, "S")
 
 		self.startBusy()
-		runInThread(lambda: self.plexInstance.getSectionFilter(entryData), self.onFilterDataReady)
+		runInThread(lambda: self.plexInstance.getSectionFilter(entryData), self.onFilterDataReady, screen=self)
 
 		printl("", self, "C")
 

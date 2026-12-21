@@ -449,7 +449,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			backend.setPlaybackType(str(self.playbackMode))
 			return backend.getMediaOptionsToPlay(self.media_id, server, False, myType=selection[1]['tagType'])
 
-		runInThread(work, self.onMediaOptionsReady)
+		runInThread(work, self.onMediaOptionsReady, screen=self)
 
 		printl("", self, "C")
 
@@ -553,7 +553,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		def work():
 			return Singleton().getBackendInstance().playLibraryMedia(self.media_id, mediaFileUrl, isExtraData=isExtraData)
 
-		runInThread(work, self.onPlayerDataReady)
+		runInThread(work, self.onPlayerDataReady, screen=self)
 
 		printl("", self, "C")
 
@@ -1220,7 +1220,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 
 		playback, itemId = self.transcodingSession, self.id
 		runInThread(lambda: self.plexInstance.videoCopyState(itemId),
-			lambda state, error: self.onVideoCopyChecked(playback, state, error))
+			lambda state, error: self.onVideoCopyChecked(playback, state, error), screen=self)
 
 		printl("", self, "C")
 
@@ -1292,7 +1292,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 
 		playback, url, originalUrl = self.transcodingSession, self.url, self.originalUrl
 		runInThread(lambda: self.plexInstance.streamRefusal(url, originalUrl),
-			lambda status, error: self.onStreamChecked(playback, status, error))
+			lambda status, error: self.onStreamChecked(playback, status, error), screen=self)
 
 		printl("", self, "C")
 
