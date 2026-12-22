@@ -5,6 +5,25 @@ DreamFin is a fork of DreamPlex (a Plex client for Enigma2) with the Plex
 backend replaced by an Emby/Jellyfin one. See `RELEASENOTES.md` for the full
 release notes and `README.md` for lineage and attribution.
 
+0.1.29 — server menu: EXIT and OK while it loads
+-------------------------------------------------
+* **EXIT while a list loads goes back one step, and stays there.** The answer
+  still came afterwards and changed the list by itself, and the next EXIT then
+  left the whole menu. A second OK during the wait asked the server twice and
+  cost one more EXIT to leave; it does nothing now.
+* **The server menu says "Loading..." while it waits.** With a slow server
+  nothing showed that the OK had been taken. Translated into Spanish only so
+  far.
+* **One EXIT leaves after an OK that brought nothing.** Each OK that ended in a
+  message instead of a list cost one more EXIT.
+* **The keys work on an empty server menu.** With the sections not grouped and
+  a server that gives none, OK or a number key ended in an uncaught error.
+* **A port above 65535 is an offline server.** The settings took up to 65555,
+  and entering that server ended in an uncaught error. The limit is 65535 now,
+  and a higher one already saved gets the usual "offline" question.
+* **An answer that comes after its screen was closed is dropped.** It ended in
+  an error in the log.
+
 0.1.28 — DTS option for .ts files only, server check
 -----------------------------------------------------
 * **Convert DTS audio to AC3 can be limited to .ts and .m2ts files.** Some

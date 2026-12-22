@@ -1,3 +1,46 @@
+DreamFin 0.1.29 — release notes
+===============================
+
+**DreamFin** is an Emby/Jellyfin client for Enigma2 forked from DreamPlex. It
+reuses the DreamPlex user interface and replaces the Plex backend with an
+Emby/Jellyfin one. See `README.md` for setup, lineage and attribution.
+
+New in 0.1.29
+-------------
+
+Six fixes, most of them in the menu of a server. No new options.
+
+- **EXIT while a list loads goes back one step, and stays there.** With a slow
+  server, EXIT during the wait went back at once, but the answer still came
+  and changed the list by itself; the next EXIT then left the whole menu. The
+  late answer is ignored now. A second OK during the wait asked the server
+  twice and cost one more EXIT to leave; it does nothing now.
+
+- **The server menu says "Loading..." while it waits.** Nothing showed that
+  the OK had been taken until the list came. The title says it now, and goes
+  back to "Server Menu" with the answer. It is translated into Spanish; the
+  other languages show it in English.
+
+- **One EXIT leaves after an OK that brought nothing.** When a kind of section
+  has nothing in it, a message says so. Each of those cost one more EXIT to
+  leave the menu.
+
+- **The keys work on an empty server menu.** With the sections not grouped by
+  kind, a server that gives none leaves the menu empty. OK or a number key
+  there ended in an uncaught error. They do nothing now, and EXIT leaves.
+
+- **A port above 65535 is an offline server.** For a server set up by IP, the
+  port setting took up to 65555, and entering that server ended in an uncaught
+  error. The limit is 65535 now. A higher port already saved gets the usual
+  question for a server that is offline.
+
+- **An answer that comes after its screen was closed is dropped.** It used to
+  end in an error in the log.
+
+Checked on an Octagon SF8008 under OpenATV 6.4 and 7.6.0, against Emby 4.10,
+except the last one, which only the tests on a PC cover. Not checked: OpenATV
+7.2 and 8.0.1, Jellyfin, and EXIT while the filters of a section load.
+
 DreamFin 0.1.28 — release notes
 ===============================
 
