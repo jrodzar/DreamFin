@@ -287,10 +287,12 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 
 				hasPromptTag = entryData.get('hasPromptTag', False)
 				printl("hasPromptTag: " + str(hasPromptTag), self, "D")
+				# a list or the search box: both come back to this menu, so
+				# neither is a level of it
+				self.menuStep -= 1
 				if hasPromptTag:
 					self.session.openWithCallback(self.addSearchString, DPS_InputBox, entryData, title=_("Please enter your search string: "), text=" " * 55, maxSize=55, type=Input.TEXT)
 				else:
-					self.menuStep -= 1
 					self.executeSelectedEntry(entryData)
 
 			self.refreshMenu()
@@ -307,28 +309,32 @@ class DPS_ServerMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper, DPH_Filte
 		printl("", self, "S")
 		printl("entryData: " + str(entryData), self, "D")
 
-		if searchString is not None:
-			# the input pads the term with trailing spaces and it may hold
-			# non-ascii: strip + url-encode it, or the raw spaces make an
-			# invalid URL ("URL can't contain control characters") and EVERY
-			# search failed with "No data".
-			term = searchString.strip()
-			try:
-				term = term.encode("utf-8")
-			except (UnicodeDecodeError, AttributeError):
-				pass
-			searchTerm = urlquote(term)
-			if "origContentUrl" in entryData[0]:
-				searchUrl = entryData[0]["origContentUrl"] + "&SearchTerm=" + searchTerm
-			else:
-				searchUrl = entryData[0]["contentUrl"] + "&SearchTerm=" + searchTerm
-				entryData[0]["origContentUrl"] = entryData[0]["contentUrl"]
+		# the input pads the term with trailing spaces and it may hold
+		# non-ascii: strip + url-encode it, or the raw spaces make an
+		# invalid URL ("URL can't contain control characters") and EVERY
+		# search failed with "No data".
+		# EXIT in the box gives no text at all, and OK on an empty box gives
+		# only the padding.
+		term = (searchString or "").strip()
 
-			printl("searchUrl: " + str(searchUrl), self, "D")
+		if not term:
+			# nothing to search for: stay in the menu. Opening the list here
+			# showed the whole section, or the search before once more.
+			printl("no search string, staying in the menu", self, "D")
+			printl("", self, "C")
+			return
 
-			entryData[0]["contentUrl"] = searchUrl
+		try:
+			term = term.encode("utf-8")
+		except (UnicodeDecodeError, AttributeError):
+			pass
 
-		self.executeSelectedEntry(entryData[0])
+		# on a copy: the row of the menu stays as it is for the next search
+		searchEntry = dict(entryData[0])
+		searchEntry["contentUrl"] = searchEntry["contentUrl"] + "&SearchTerm=" + urlquote(term)
+		printl("searchUrl: " + str(searchEntry["contentUrl"]), self, "D")
+
+		self.executeSelectedEntry(searchEntry)
 
 		printl("", self, "C")
 
