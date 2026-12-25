@@ -1,3 +1,38 @@
+DreamFin 0.1.30 — release notes
+===============================
+
+**DreamFin** is an Emby/Jellyfin client for Enigma2 forked from DreamPlex. It
+reuses the DreamPlex user interface and replaces the Plex backend with an
+Emby/Jellyfin one. See `README.md` for setup, lineage and attribution.
+
+New in 0.1.30
+-------------
+
+Two fixes: the search box of a section, and empty texts in the skins. No new
+options.
+
+- **EXIT in the search box stays in the menu.** "Search..." in the filters of
+  a section opens a box to type in. EXIT in the box, or OK with nothing typed,
+  opened a list all the same: the whole section, or the search before once
+  more. And every visit to the box cost one more EXIT to leave the menu of the
+  server. With no text the menu now stays as it is, and leaving takes the
+  usual number of EXITs. This changes one habit: OK on an empty box used to
+  list the whole section, and it does nothing now.
+
+- **The skins carry no empty texts.** An empty text on a widget is not the
+  same as none: the image still fills it in, each version in its own way. On
+  OpenATV 6.4 the player showed "Project-Id-Version: ..." and seven more
+  technical lines under "Loading..." while a video loaded. On OpenATV 8.0.1
+  with the BlueMod skin, the list of films came up without its title. Both
+  are gone.
+
+Checked on an Octagon SF8008, before and after, against Emby 4.10. The search
+box: under OpenATV 6.4 and 7.6.0 with the sections grouped by kind and not
+grouped, and under 8.0.1 grouped only. The skins: in HD under 6.4 and 8.0.1;
+7.6.0 had neither problem and looks the same as before. Not checked: other
+OpenATV versions, Jellyfin, the FHD skins, the search box with the BlueMod
+skin, and searching in series and music.
+
 DreamFin 0.1.29 — release notes
 ===============================
 

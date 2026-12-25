@@ -5,6 +5,18 @@ DreamFin is a fork of DreamPlex (a Plex client for Enigma2) with the Plex
 backend replaced by an Emby/Jellyfin one. See `RELEASENOTES.md` for the full
 release notes and `README.md` for lineage and attribution.
 
+0.1.30 — search box, empty texts in the skins
+----------------------------------------------
+* **EXIT in the search box stays in the menu.** EXIT in the box of
+  "Search...", or OK with nothing typed, opened a list all the same: the whole
+  section, or the search before once more. Each visit to the box also cost one
+  more EXIT to leave the server menu. OK on an empty box used to list the
+  whole section; it does nothing now.
+* **The skins carry no empty texts.** The image still filled them in: on
+  OpenATV 6.4 the player showed "Project-Id-Version: ..." and seven more lines
+  under "Loading..." while a video loaded, and on 8.0.1 with BlueMod the list
+  of films had no title.
+
 0.1.29 — server menu: EXIT and OK while it loads
 -------------------------------------------------
 * **EXIT while a list loads goes back one step, and stays there.** The answer
