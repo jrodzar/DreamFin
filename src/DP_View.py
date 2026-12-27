@@ -958,7 +958,6 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 	#===========================================================================
 	def useForMappingHelper(self):
 		printl("", self, "S")
-		import string
 		from .DP_Mappings import DPS_MappingsEntryList
 
 		isWindowsLocation = False
@@ -968,7 +967,9 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 			isWindowsLocation = True
 			remotePath = remotePath.replace("\\", "/")
 
-		pathElements = string.split(remotePath, "/")
+		# str.split, not string.split: the functions of the string module went
+		# away with Python 2, and this key raised on every Python 3 image
+		pathElements = remotePath.split("/")
 		fileName = pathElements[-1]
 
 		# search for the file on the box
@@ -983,7 +984,7 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 
 			# now we reduce the identical folders
 			while reductionSuccessState:
-				pathElements = string.split(currentRemotePath, "/")
+				pathElements = currentRemotePath.split("/")
 				currentLimiter = pathElements[-2]  # [-1] would lead to " " empty limiter due to the fact that there is a / at the end
 				printl("pathElements: " + str(pathElements), self, "D")
 				currentRemotePath, currentLocalPath, reductionSuccessState = self.reduceMappings(currentRemotePath, currentLocalPath, currentLimiter)
@@ -1002,9 +1003,11 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 			checkXmlFile(self.location)
 			tree = getXmlContent(self.location)
 
-			isUnique = self.checkForDuplicateMapping(serverID, tree, currentRemotePath, currentLocalPath)
-
-			if isUnique:
+			if tree is None:
+				# the mappings file cannot be read: same answer as the Mappings
+				# screen, and the file is left as it is
+				text = _("Something went wrong while opening mappings xml!")
+			elif self.checkForDuplicateMapping(serverID, tree, currentRemotePath, currentLocalPath):
 				mappingsObject = DPS_MappingsEntryList([], serverID, tree)
 				mappingsObject.addNewMapping(currentRemotePath, currentLocalPath)
 				text = "Mapping added successfully.\n\nRemotePath: " + str(currentRemotePath) + "\nLocalPath: " + str(currentLocalPath)

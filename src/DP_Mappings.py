@@ -238,7 +238,7 @@ class DPS_Mappings(Screen):
 
 class DPS_MappingsEntryList(MenuList):
 
-	lastMappingId = 0  # we use this to find the next id if we add a new element
+	lastMappingId = 0  # the id of the last row that buildList() made
 	location = None
 
 	def __init__(self, menuList, serverID, tree, enableWrapAround=True):
@@ -317,14 +317,28 @@ class DPS_MappingsEntryList(MenuList):
 	#===========================================================================
 	#
 	#===========================================================================
+	def nextMappingId(self, server):
+		printl("", self, "S")
+
+		highest = 0
+		for mapping in server.findall("mapping"):
+			try:
+				highest = max(highest, int(mapping.get("id")))
+			except (TypeError, ValueError):
+				# no id, or one written by hand that is not a number
+				pass
+
+		printl("", self, "C")
+		return highest + 1
+
+	#===========================================================================
+	#
+	#===========================================================================
 	def addNewMapping(self, remotePath, localPath):
 		printl("", self, "S")
 
 		tree = getXmlContent(self.location)
 
-		newId = int(self.lastMappingId) + 1
-
-		printl("newId: " + str(newId), self, "D")
 		printl("remotePath: " + str(remotePath), self, "D")
 		printl("localPath: " + str(localPath), self, "D")
 
@@ -335,12 +349,29 @@ class DPS_MappingsEntryList(MenuList):
 			if str(server.get('id')) == str(self.serverID):
 				existingServer = True
 
-				server.append(etree.Element('mapping id="' + str(newId) + '" remotePathPart="' + remotePath + '" localPathPart="' + localPath + '"'))
+				# one more than the highest id this server has in the file. It
+				# used to be one more than the last id a list on screen had
+				# shown, and "use for Mapping" adds without showing a list:
+				# each of its mappings got the id 1, and RED deletes by id
+				newId = self.nextMappingId(server)
+				printl("newId: " + str(newId), self, "D")
+
+				# the paths go in as attributes of a <mapping> element, so the
+				# XML writer escapes whatever they hold. They used to be glued
+				# into the element's NAME, which is written out untouched: one
+				# & " or < in a path and the file never parsed again
+				mapping = etree.Element("mapping")
+				mapping.set("id", str(newId))
+				mapping.set("remotePathPart", remotePath)
+				mapping.set("localPathPart", localPath)
+				server.append(mapping)
 				writeXmlContent(tree, self.location)
 
 		if not existingServer:  # this server has no node in the xml
 			printl("expanding server list", self, "D")
-			tree.append(etree.Element('server id="' + str(self.serverID) + '"'))
+			newServer = etree.Element("server")
+			newServer.set("id", str(self.serverID))
+			tree.append(newServer)
 			writeXmlContent(tree, self.location)
 
 			# now lets go through the xml again to add the mapping to the server

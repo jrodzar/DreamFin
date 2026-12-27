@@ -1,0 +1,651 @@
+# -*- coding: utf-8 -*-
+"""A path mapping keeps the path exactly as it was given.
+
+The mappings of a server live in one XML file on the box. A new mapping used
+to be added as an element whose NAME was the whole text - the id, both paths
+and the quotes around them - and the name of an element is written out
+untouched. A path with an ampersand, a double quote or a less-than sign left
+a file that no longer parsed: from then on the Mappings screen only answered
+"Something went wrong while opening mappings xml!", and that screen is the
+only place a mapping can be deleted from.
+
+"use for Mapping" (key 3 and then BLUE, in any library) called string.split,
+which only Python 2 has: on every image from OpenATV 7.0 on, the key raised
+before it did anything.
+
+DP_Mappings and DP_View cannot be imported offline (they are enigma2
+screens), so the two real classes of DP_Mappings - their own __init__
+included - and the real methods of DP_View are compiled out of the source and
+run on stand-ins for enigma2. __common__, which reads and writes the file, is
+the real module. The tests look at what is left on the box and at what the
+user is shown, not at how it is written.
+"""
+from __future__ import absolute_import
+
+import ast
+import os
+import shutil
+import sys
+import tempfile
+import types
+import unittest
+import xml.etree.ElementTree as plainElementTree
+
+from tests import helpers
+
+helpers.setup_environment()
+
+from src import __common__ as common  # noqa: E402
+
+SRC = os.path.join(helpers.REPO_ROOT, "src")
+MAPPINGS = os.path.join(SRC, "DP_Mappings.py")
+VIEW = os.path.join(SRC, "DP_View.py")
+FAKE_PACKAGE = "dreamfin_mappings_standin"
+
+UNREADABLE = "Something went wrong while opening mappings xml!"
+
+# what the released writer (0.1.30) left on a box for two ordinary mappings,
+# byte for byte, and what it left after a third one with an ampersand
+RELEASED_FILE = (
+	b'<xml>\n  <server id="1">\n'
+	b'    <mapping id="1" remotePathPart="/volume1/films/" localPathPart="/media/net/films/" />\n'
+	b'    <mapping id="2" remotePathPart="C:\\Videos\\" localPathPart="/media/net/videos/" />\n'
+	b'  </server>\n</xml>\n')
+DAMAGED_FILE = (
+	b'<xml>\n  <server id="1">\n'
+	b'    <mapping id="1" remotePathPart="/volume1/films/" localPathPart="/media/net/films/" />\n'
+	b'    <mapping id="2" remotePathPart="C:\\Videos\\" localPathPart="/media/net/videos/" />\n'
+	b'    <mapping id="3" remotePathPart="/volume1/Films & Series/" localPathPart="/media/net/fs/" />\n'
+	b'  </server>\n</xml>\n')
+
+# the first file after "use for Mapping" of the released version on Python 2,
+# where that key has always worked: byte for byte, its new mapping has the id 1
+# once more (and the two before it were written again, attributes in order)
+REPEATED_FILE = (
+	b'<xml>\n  <server id="1">\n'
+	b'    <mapping id="1" localPathPart="/media/net/films/" remotePathPart="/volume1/films/" />\n'
+	b'    <mapping id="2" localPathPart="/media/net/videos/" remotePathPart="C:\\Videos\\" />\n'
+	b'    <mapping id="1" remotePathPart="/volume1/video/" localPathPart="/hdd/movie/" />\n'
+	b'  </server>\n</xml>\n')
+
+# (what is odd about it, path on the server, folder on the box)
+AWKWARD = [
+	("an ampersand", "/volume1/Films & Series/", "/media/net/films/"),
+	("a double quote", '/volume1/the "best" films/', "/media/net/best/"),
+	("a less-than sign", "/volume1/a<b/", "/media/net/ab/"),
+	("a greater-than sign", "/volume1/a>b/", "/media/net/ab/"),
+	("an apostrophe", "/volume1/it's here/", "/media/net/here/"),
+	("a Windows drive", "C:\\Videos\\", "/media/net/videos/"),
+	("a Windows share with an ampersand", "\\\\SERVER\\Films & Series\\", "/media/net/films/"),
+	("all of them at once", "/volume1/<a> & \"b\" & 'c'/", "/media/net/abc/"),
+	("an ampersand in the folder on the box", "/volume1/films/", "/media/net/Tom & Jerry/"),
+	("what an escaped ampersand looks like", "/volume1/a &amp; b/", "/media/net/ab/"),
+]
+
+
+def _quiet(*args, **kwargs):
+	pass
+
+
+class _Value(object):
+	def __init__(self, value):
+		self.value = value
+
+
+class _Bag(object):
+	def __init__(self, **kwargs):
+		self.__dict__.update(kwargs)
+
+
+class _Session(object):
+	"""Remembers what a screen asked to open; nothing is shown."""
+	def __init__(self):
+		self.opened = []
+
+	def open(self, screen, *args, **kwargs):
+		self.opened.append((screen, args, kwargs))
+
+	def openWithCallback(self, callback, screen, *args, **kwargs):
+		self.opened.append((screen, args, kwargs))
+
+	def messages(self):
+		return [args[0] for screen, args, kwargs in self.opened if screen is _MessageBox]
+
+
+class _MessageBox(object):
+	TYPE_INFO = 1
+
+
+class _Screen(dict):
+	"""An enigma2 Screen as far as these screens use one: it holds its
+	widgets by name and can be closed."""
+	def __init__(self, session=None):
+		dict.__init__(self)
+		self.session = session
+		self.onShown = []
+		self.closed = False
+
+	def close(self, *args):
+		self.closed = True
+
+
+class _Widget(object):
+	def __init__(self, text=""):
+		self.text = text
+		self.instance = self
+
+	def setText(self, text):
+		self.text = text
+
+	def getText(self):
+		return self.text
+
+	def setPixmapFromFile(self, path):
+		pass
+
+
+class _ListStore(object):
+	def setFont(self, *args):
+		pass
+
+	def setList(self, rows):
+		pass
+
+
+class _MenuList(object):
+	"""enigma2's MenuList: the rows, and the one the cursor is on."""
+	def __init__(self, menuList, enableWrapAround=False, content=None):
+		self.list = menuList
+		self.l = _ListStore()
+		self.index = 0
+
+	def moveToIndex(self, index):
+		self.index = index
+
+	def getCurrent(self):
+		if not self.list:
+			return None
+		return self.list[self.index]
+
+
+class _MultiContent(object):
+	TYPE_TEXT = 0
+
+
+def _parse(path):
+	with open(path, "rb") as handle:
+		return ast.parse(handle.read(), filename=path)
+
+
+def _module(nodes):
+	if sys.version_info >= (3, 8):
+		return ast.Module(body=nodes, type_ignores=[])
+	return ast.Module(body=nodes)
+
+
+def _config(folder):
+	return _Bag(plugins=_Bag(dreamfin=_Bag(configfolderpath=_Value(folder + os.sep))))
+
+
+def _mappings_classes(folder):
+	"""DPS_Mappings and DPS_MappingsEntryList as they are in the source."""
+	nodes = [node for node in _parse(MAPPINGS).body if isinstance(node, ast.ClassDef)]
+	assert sorted(node.name for node in nodes) == ["DPS_Mappings", "DPS_MappingsEntryList"], nodes
+	scope = {
+		"__name__": FAKE_PACKAGE + ".DP_Mappings",
+		"Screen": _Screen,
+		"ActionMap": lambda *args, **kwargs: None,
+		"MenuList": _MenuList,
+		"Label": _Widget,
+		"Pixmap": _Widget,
+		"MessageBox": _MessageBox,
+		"ChoiceBox": object(),
+		"VirtualKeyBoard": object(),
+		"DPS_PathSelector": object(),
+		"eListboxPythonMultiContent": _MultiContent,
+		"gFont": lambda *args: args,
+		"RT_HALIGN_LEFT": 1,
+		"RT_VALIGN_CENTER": 16,
+		"getGuiElements": lambda: {"key_red": "", "key_green": ""},
+		"config": _config(folder),
+		"printl": _quiet,
+		"_": lambda text: text,
+		"etree": common.etree,
+		"checkXmlFile": common.checkXmlFile,
+		"getXmlContent": common.getXmlContent,
+		"writeXmlContent": common.writeXmlContent,
+	}
+	exec(compile(_module(nodes), MAPPINGS, "exec"), scope)
+	return scope
+
+
+class _Box(object):
+	"""The configuration folder of a box, and its Mappings screen."""
+	def __init__(self):
+		self.folder = tempfile.mkdtemp()
+		self.location = os.path.join(self.folder, "mountMappings")
+		self.session = _Session()
+		self.classes = _mappings_classes(self.folder)
+
+	def remove(self):
+		shutil.rmtree(self.folder, ignore_errors=True)
+
+	def put(self, content):
+		with open(self.location, "wb") as handle:
+			handle.write(content)
+
+	def onDisk(self):
+		with open(self.location, "rb") as handle:
+			return handle.read()
+
+	def openMappings(self, serverID="1"):
+		"""The Mappings screen of one server, as its own __init__ leaves it."""
+		return self.classes["DPS_Mappings"](self.session, serverID, [])
+
+	def shown(self, serverID="1"):
+		"""The rows of the Mappings screen, (id, folder on the box, path on the
+		server), or None when the screen says it cannot read the file."""
+		screen = self.openMappings(serverID)
+		if screen.error:
+			return None
+		return [(row[1][7], row[2][7], row[3][7]) for row in screen["content"].list]
+
+	def add(self, remote, local, serverID="1"):
+		"""GREEN on the Mappings screen: the folder picked on the box, then
+		the path typed on the on-screen keyboard."""
+		screen = self.openMappings(serverID)
+		assert not screen.error, "the Mappings screen could not read the file"
+		screen.setLocalPathCallback(local, "mapping")
+		screen.setRemotePathCallback(remote)
+
+	def delete(self, row, serverID="1"):
+		"""RED on the Mappings screen, with the cursor on that row."""
+		screen = self.openMappings(serverID)
+		assert not screen.error, "the Mappings screen could not read the file"
+		screen["content"].moveToIndex(row)
+		screen.redKey()
+
+
+class _BoxCase(unittest.TestCase):
+	def setUp(self):
+		self.box = _Box()
+		self.addCleanup(self.box.remove)
+
+	def fresh(self):
+		box = _Box()
+		self.addCleanup(box.remove)
+		return box
+
+
+class TestAPathIsKeptAsGiven(_BoxCase):
+
+	def test_an_ordinary_mapping(self):
+		self.box.add("/volume1/films/", "/media/net/films/")
+		self.assertEqual(self.box.shown(), [("1", "/media/net/films/", "/volume1/films/")])
+
+	def test_the_path_comes_back_as_it_was_typed(self):
+		for what, remote, local in AWKWARD:
+			box = self.fresh()
+			box.add(remote, local)
+			self.assertEqual(box.shown(), [("1", local, remote)], what)
+
+	def test_the_mappings_around_it_are_still_there(self):
+		for what, remote, local in AWKWARD:
+			box = self.fresh()
+			box.add("/volume1/before/", "/media/net/before/")
+			box.add(remote, local)
+			box.add("/volume1/after/", "/media/net/after/")
+			self.assertEqual(box.shown(), [
+				("1", "/media/net/before/", "/volume1/before/"),
+				("2", local, remote),
+				("3", "/media/net/after/", "/volume1/after/"),
+			], what)
+
+	def test_it_can_be_deleted_and_so_can_its_neighbours(self):
+		for what, remote, local in AWKWARD:
+			box = self.fresh()
+			box.add("/volume1/before/", "/media/net/before/")
+			box.add(remote, local)
+			box.add("/volume1/after/", "/media/net/after/")
+			box.delete(0)
+			self.assertEqual(box.shown(), [("2", local, remote), ("3", "/media/net/after/", "/volume1/after/")], what)
+			box.delete(0)
+			self.assertEqual(box.shown(), [("3", "/media/net/after/", "/volume1/after/")], what)
+
+	def test_a_server_without_mappings_gets_its_own_list(self):
+		self.box.add("/volume1/films/", "/media/net/films/", serverID="1")
+		self.box.add("/volume1/Films & Series/", "/media/net/fs/", serverID="2")
+		self.assertEqual(self.box.shown("1"), [("1", "/media/net/films/", "/volume1/films/")])
+		self.assertEqual(self.box.shown("2"), [("1", "/media/net/fs/", "/volume1/Films & Series/")])
+		self.assertEqual(self.box.shown("3"), [])
+
+	def test_the_id_of_the_server_is_kept_as_given_too(self):
+		"""Server ids are plain numbers today; the list of a server is found
+		by its id whatever it holds."""
+		self.box.add("/volume1/films/", "/media/net/films/", serverID="home & office")
+		self.assertEqual(self.box.shown("home & office"), [("1", "/media/net/films/", "/volume1/films/")])
+		self.assertEqual(self.box.shown("1"), [])
+
+	def test_any_xml_reader_finds_a_mapping_with_two_paths(self):
+		"""Not only our own reader: the file is ordinary XML, a <mapping> with
+		its attributes, whatever the paths hold."""
+		for what, remote, local in AWKWARD:
+			box = self.fresh()
+			box.add(remote, local)
+			root = plainElementTree.fromstring(box.onDisk())
+			self.assertEqual([server.tag for server in root], ["server"], what)
+			self.assertEqual([server.get("id") for server in root], ["1"], what)
+			found = [(m.tag, m.get("id"), m.get("remotePathPart"), m.get("localPathPart")) for m in root[0]]
+			self.assertEqual(found, [("mapping", "1", remote, local)], what)
+
+	def test_a_path_with_an_accent_never_damages_the_file(self):
+		"""Python 3 keeps it. The Python 2.7 of a PC, given the path as bytes,
+		has always refused it while writing, and still does - what matters there
+		is that the file is the one that was there before. What the Python of a
+		6.4 image does with such a path was not measured: either outcome passes."""
+		self.box.add("/volume1/films/", "/media/net/films/")
+		accented = u"/volume1/pel\u00edculas/"
+		if sys.version_info[0] < 3:
+			accented = accented.encode("utf-8")  # as bytes: the case that is refused there
+		try:
+			self.box.add(accented, "/media/net/pelis/")
+			kept = True
+		except UnicodeError:
+			kept = False
+		rows = self.box.shown()
+		self.assertEqual(rows[0], ("1", "/media/net/films/", "/volume1/films/"))
+		if sys.version_info[0] >= 3:
+			self.assertTrue(kept)
+		if kept:
+			self.assertEqual(rows[1:], [("2", "/media/net/pelis/", accented)])
+		else:
+			self.assertEqual(rows[1:], [])
+
+
+class TestAFileFromTheReleasedVersion(_BoxCase):
+	"""The boxes keep the file they have: the new code reads it and goes on
+	from it."""
+
+	def test_its_mappings_are_listed(self):
+		self.box.put(RELEASED_FILE)
+		self.assertEqual(self.box.shown(), [
+			("1", "/media/net/films/", "/volume1/films/"),
+			("2", "/media/net/videos/", "C:\\Videos\\"),
+		])
+
+	def test_a_new_one_is_added_after_them(self):
+		self.box.put(RELEASED_FILE)
+		self.box.add("/volume1/Films & Series/", "/media/net/fs/")
+		self.assertEqual(self.box.shown(), [
+			("1", "/media/net/films/", "/volume1/films/"),
+			("2", "/media/net/videos/", "C:\\Videos\\"),
+			("3", "/media/net/fs/", "/volume1/Films & Series/"),
+		])
+
+	def test_an_old_one_can_be_deleted(self):
+		self.box.put(RELEASED_FILE)
+		self.box.add("/volume1/Films & Series/", "/media/net/fs/")
+		self.box.delete(0)
+		self.assertEqual(self.box.shown(), [
+			("2", "/media/net/videos/", "C:\\Videos\\"),
+			("3", "/media/net/fs/", "/volume1/Films & Series/"),
+		])
+
+	def test_a_file_it_already_damaged_is_not_touched(self):
+		"""Nothing here repairs a file the released version left unreadable:
+		the screen says so, as before, and the file stays as it is."""
+		self.box.put(DAMAGED_FILE)
+		screen = self.box.openMappings()
+		self.assertTrue(screen.error)
+		screen.finishLayout()
+		self.assertEqual(self.box.session.messages(), [UNREADABLE])
+		self.assertTrue(screen.closed)
+		self.assertEqual(self.box.onDisk(), DAMAGED_FILE)
+
+
+def _view_class(box):
+	"""A library view with the real "use for Mapping" methods of DP_View."""
+	wanted = ["useForMappingHelper", "checkForDuplicateMapping", "reduceMappings"]
+	node = [n for n in _parse(VIEW).body if isinstance(n, ast.ClassDef) and n.name == "DP_View"][0]
+	picked = [n for n in node.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
+	assert sorted(n.name for n in picked) == sorted(wanted), [n.name for n in picked]
+	scope = {
+		"__name__": FAKE_PACKAGE + ".DP_View",
+		"__package__": FAKE_PACKAGE,
+		"config": _config(box.folder),
+		"printl": _quiet,
+		"_": lambda text: text,
+		"MessageBox": _MessageBox,
+		"checkXmlFile": common.checkXmlFile,
+		"getXmlContent": common.getXmlContent,
+	}
+	exec(compile(_module(picked), VIEW, "exec"), scope)
+
+	class View(object):
+		"""Stand-in for the library screen. Where the file is on the box is
+		its own answer: the real search walks /hdd."""
+		def __init__(self, serverPath, foundAt):
+			self.widgets = {"file": _Widget(serverPath)}
+			self.session = box.session
+			self.serverConfig = _Bag(id=_Value("1"))
+			self.foundAt = foundAt
+			self.searched = []
+
+		def __getitem__(self, name):
+			return self.widgets[name]
+
+		def searchForLocalFile(self, fileName):
+			self.searched.append(fileName)
+			return self.foundAt
+
+	for name in wanted:
+		setattr(View, name, scope[name])
+	return View
+
+
+class _KeyCase(_BoxCase):
+	"""A box, its Mappings screen and a library view with the BLUE key."""
+
+	def setUp(self):
+		_BoxCase.setUp(self)
+		# the method imports the list class with "from .DP_Mappings import ..."
+		package = types.ModuleType(FAKE_PACKAGE)
+		package.__path__ = []
+		module = types.ModuleType(FAKE_PACKAGE + ".DP_Mappings")
+		module.DPS_MappingsEntryList = self.box.classes["DPS_MappingsEntryList"]
+		for name, mod in ((FAKE_PACKAGE, package), (FAKE_PACKAGE + ".DP_Mappings", module)):
+			sys.modules[name] = mod
+			self.addCleanup(sys.modules.pop, name, None)
+		self.View = _view_class(self.box)
+
+	def press(self, serverPath, foundAt):
+		view = self.View(serverPath, foundAt)
+		view.useForMappingHelper()
+		return view
+
+
+class TestUseForMapping(_KeyCase):
+	"""Key 3 and then BLUE on a title: the folder its file is in on the
+	server is mapped to the folder the same file is in on the box."""
+
+	def test_the_two_folders_are_mapped(self):
+		view = self.press("/volume1/video/alien.mkv", "/hdd/movie/alien.mkv")
+		self.assertEqual(view.searched, ["alien.mkv"])
+		self.assertEqual(self.box.shown(), [("1", "/hdd/movie/", "/volume1/video/")])
+		self.assertEqual(len(self.box.session.messages()), 1)
+
+	def test_the_folders_they_share_are_left_out(self):
+		self.press("/volume1/video/Alien (1979)/alien.mkv", "/hdd/movie/Alien (1979)/alien.mkv")
+		self.assertEqual(self.box.shown(), [("1", "/hdd/movie/", "/volume1/video/")])
+
+	def test_a_folder_with_an_ampersand(self):
+		self.press("/volume1/Films & Series/alien.mkv", "/hdd/movie/alien.mkv")
+		self.assertEqual(self.box.shown(), [("1", "/hdd/movie/", "/volume1/Films & Series/")])
+
+	def test_a_windows_path_keeps_its_backslashes(self):
+		self.press("D:\\Media & More\\Alien\\alien.mkv", "/hdd/movie/Alien/alien.mkv")
+		self.assertEqual(self.box.shown(), [("1", "/hdd/movie/", "D:\\Media & More\\")])
+
+	def test_pressed_twice_it_is_added_once(self):
+		self.press("/volume1/Films & Series/alien.mkv", "/hdd/movie/alien.mkv")
+		self.press("/volume1/Films & Series/alien.mkv", "/hdd/movie/alien.mkv")
+		self.assertEqual(self.box.shown(), [("1", "/hdd/movie/", "/volume1/Films & Series/")])
+		self.assertEqual(len(self.box.session.messages()), 2)
+
+	def test_a_file_that_is_not_on_the_box_adds_nothing(self):
+		self.box.put(RELEASED_FILE)
+		self.press("/volume1/video/alien.mkv", None)
+		self.assertEqual(self.box.onDisk(), RELEASED_FILE)
+		self.assertEqual(len(self.box.session.messages()), 1)
+
+	def test_a_mappings_file_that_cannot_be_read_is_left_alone(self):
+		"""The same answer the Mappings screen gives, and the file as it was."""
+		self.box.put(DAMAGED_FILE)
+		self.press("/volume1/video/alien.mkv", "/hdd/movie/alien.mkv")
+		self.assertEqual(self.box.session.messages(), ["\n" + UNREADABLE])
+		self.assertEqual(self.box.onDisk(), DAMAGED_FILE)
+
+
+class TestTheIdOfANewMapping(_KeyCase):
+	"""RED on the Mappings screen deletes by id, so two mappings of a server
+	with the same id go together. The id of a new one was one more than the
+	last a list on screen had shown, and the BLUE key shows no list: each of
+	its mappings got the id 1."""
+
+	ALIEN = ("/volume1/video/alien.mkv", "/hdd/movie/alien.mkv")
+	BRAZIL = ("/volume2/cinema/brazil.mkv", "/media/usb/films/brazil.mkv")
+
+	def ids(self, serverID="1"):
+		return [row[0] for row in self.box.shown(serverID)]
+
+	def test_the_key_goes_on_from_the_mappings_there_are(self):
+		self.box.put(RELEASED_FILE)
+		self.press(*self.ALIEN)
+		self.assertEqual(self.box.shown(), [
+			("1", "/media/net/films/", "/volume1/films/"),
+			("2", "/media/net/videos/", "C:\\Videos\\"),
+			("3", "/hdd/movie/", "/volume1/video/"),
+		])
+
+	def test_two_presses_give_two_ids(self):
+		self.press(*self.ALIEN)
+		self.press(*self.BRAZIL)
+		self.assertEqual(self.box.shown(), [
+			("1", "/hdd/movie/", "/volume1/video/"),
+			("2", "/media/usb/films/", "/volume2/cinema/"),
+		])
+
+	def test_red_on_an_old_mapping_leaves_the_one_of_the_key(self):
+		self.box.put(RELEASED_FILE)
+		self.press(*self.ALIEN)
+		self.box.delete(0)
+		self.assertEqual(self.box.shown(), [
+			("2", "/media/net/videos/", "C:\\Videos\\"),
+			("3", "/hdd/movie/", "/volume1/video/"),
+		])
+
+	def test_the_key_and_then_the_screen(self):
+		self.box.put(RELEASED_FILE)
+		self.press(*self.ALIEN)
+		self.box.add("/volume1/music/", "/media/net/music/")
+		self.assertEqual(self.ids(), ["1", "2", "3", "4"])
+
+	def test_the_screen_and_then_the_key(self):
+		self.box.add("/volume1/music/", "/media/net/music/")
+		self.press(*self.ALIEN)
+		self.assertEqual(self.ids(), ["1", "2"])
+
+	def test_a_file_that_has_a_repeated_id_gets_no_more_of_them(self):
+		"""The mappings that already share an id keep it: nothing here gives
+		them new ones. What is added from now on gets an id of its own."""
+		self.box.put(REPEATED_FILE)
+		self.assertEqual(self.ids(), ["1", "2", "1"])
+		self.box.add("/volume1/music/", "/media/net/music/")
+		self.assertEqual(self.ids(), ["1", "2", "1", "3"])
+		self.press(*self.BRAZIL)
+		self.assertEqual(self.ids(), ["1", "2", "1", "3", "4"])
+		self.assertEqual(self.box.shown()[:3], [
+			("1", "/media/net/films/", "/volume1/films/"),
+			("2", "/media/net/videos/", "C:\\Videos\\"),
+			("1", "/hdd/movie/", "/volume1/video/"),
+		])
+
+	def test_the_highest_id_counts_not_the_last(self):
+		self.box.put(
+			b'<xml>\n  <server id="1">\n'
+			b'    <mapping id="7" remotePathPart="/volume1/films/" localPathPart="/media/net/films/" />\n'
+			b'    <mapping id="3" remotePathPart="/volume1/series/" localPathPart="/media/net/series/" />\n'
+			b'  </server>\n</xml>\n')
+		self.box.add("/volume1/music/", "/media/net/music/")
+		self.press(*self.ALIEN)
+		self.assertEqual(self.ids(), ["7", "3", "8", "9"])
+
+	def test_the_ids_of_another_server_do_not_count(self):
+		self.box.put(RELEASED_FILE)
+		self.box.add("/volume9/films/", "/media/net/nine/", serverID="2")
+		self.assertEqual(self.box.shown("2"), [("1", "/media/net/nine/", "/volume9/films/")])
+		self.press(*self.ALIEN)
+		self.assertEqual(self.ids(), ["1", "2", "3"])
+		self.assertEqual(self.ids("2"), ["1"])
+
+	def test_an_id_that_is_not_a_number_is_passed_over(self):
+		"""A file edited by hand: the mapping stays as it is, and it does not
+		stop the next one from being added."""
+		self.box.put(
+			b'<xml>\n  <server id="1">\n'
+			b'    <mapping id="4" remotePathPart="/volume1/films/" localPathPart="/media/net/films/" />\n'
+			b'    <mapping id="nas" remotePathPart="/volume1/series/" localPathPart="/media/net/series/" />\n'
+			b'    <mapping remotePathPart="/volume1/docs/" localPathPart="/media/net/docs/" />\n'
+			b'  </server>\n</xml>\n')
+		self.box.add("/volume1/music/", "/media/net/music/")
+		self.press(*self.ALIEN)
+		self.assertEqual(self.ids(), ["4", "nas", "None", "5", "6"])
+
+
+# what the string module has in Python 2 and in Python 3 alike
+STRING_IN_BOTH = set([
+	"ascii_letters", "ascii_lowercase", "ascii_uppercase", "digits", "hexdigits", "octdigits",
+	"punctuation", "printable", "whitespace", "capwords", "Template", "Formatter",
+])
+
+
+class TestTheStringModule(unittest.TestCase):
+	"""string.split, string.join, string.replace and the rest of the old
+	functions of the string module went away with Python 2. Python 2.7 runs
+	them without a word, so a suite that passes there says nothing: this
+	reads the source instead."""
+
+	def sources(self):
+		for name in sorted(os.listdir(SRC)):
+			if name.endswith(".py"):
+				yield name, _parse(os.path.join(SRC, name))
+
+	def lost(self, tree):
+		imported = False
+		for node in ast.walk(tree):
+			if isinstance(node, ast.Import) and any(alias.name == "string" and alias.asname is None for alias in node.names):
+				imported = True
+		if not imported:
+			return []
+		return sorted(set(
+			"string.%s (line %d)" % (node.attr, node.lineno)
+			for node in ast.walk(tree)
+			if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+			and node.value.id == "string" and node.attr not in STRING_IN_BOTH))
+
+	def test_no_file_uses_what_python_3_does_not_have(self):
+		found = ["%s: %s" % (name, use) for name, tree in self.sources() for use in self.lost(tree)]
+		self.assertEqual(found, [])
+
+	def test_the_check_sees_the_old_call(self):
+		old = "def helper(path):\n\timport string\n\treturn string.split(path, '/')\n"
+		self.assertEqual(self.lost(ast.parse(old)), ["string.split (line 3)"])
+		new = "def helper(path):\n\timport string\n\treturn path.split('/'), string.digits\n"
+		self.assertEqual(self.lost(ast.parse(new)), [])
+		# a variable that happens to be called string is not the module
+		other = "def helper(string):\n\treturn string.find('x')\n"
+		self.assertEqual(self.lost(ast.parse(other)), [])
+
+
+if __name__ == "__main__":
+	unittest.main()
