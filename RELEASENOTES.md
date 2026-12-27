@@ -1,3 +1,54 @@
+DreamFin 0.1.31 — release notes
+===============================
+
+**DreamFin** is an Emby/Jellyfin client for Enigma2 forked from DreamPlex. It
+reuses the DreamPlex user interface and replaces the Plex backend with an
+Emby/Jellyfin one. See `README.md` for setup, lineage and attribution.
+
+New in 0.1.31
+-------------
+
+Three fixes around the mappings, and one option that did nothing is gone. No
+new options.
+
+- **A path with & " or < no longer breaks the mappings file.** A mapping pairs
+  a folder of the server with a folder of the box. One of those characters in
+  either path left a file that could not be read again: from then on the
+  Mappings screen only answered "Something went wrong while opening mappings
+  xml!". The paths are written safely now. Files written before are read as
+  they are. A file that is already damaged is not repaired: it has to be
+  deleted or fixed by hand.
+
+- **"use for Mapping" works on Python 3.** The key (3, then BLUE, in a
+  library) ended in an error before it did anything, on every image with
+  Python 3. It adds its mapping now. With a mappings file that cannot be read
+  it says so and leaves the file alone.
+
+- **A new mapping gets an id of its own.** That key gave each of its mappings
+  the id 1, and RED ("Delete Entry") on the Mappings screen deletes by id: it
+  took them all at once. A new mapping now gets one more than the highest id
+  its server has. Mappings that already share an id keep it, so RED still
+  takes those together.
+
+- **"Use Cache for Sections" and "Cache Folder Path" are gone from the
+  settings**, and "Systemcheck" from the System menu. With the option on,
+  each library list was saved to a file the first time it was opened, and
+  nothing ever read that file back: the list came from the server every time.
+  The screen behind "Systemcheck" had one function, deleting those files. A
+  box that had the option on behaves like any other.
+
+Checked on an Octagon SF8008 under OpenATV 6.4 and 7.6.0, before and after,
+against Emby 4.10. The settings and the System menu, with the option on: the
+same list, and no file written. The key: three mappings get the ids 1, 2 and
+3, a duplicate is refused, and a folder with & in its name is read back. A
+file already damaged: the key and the Mappings screen show the message and
+leave it as it was. On the Mappings screen, RED takes one row when its id is
+its own and every row of an id that is shared; "Add Entry" was tried once,
+under 7.6.0. The package published here was not installed on a box itself:
+the same code was, under a test version number. Not checked: other OpenATV
+versions, Jellyfin, series and music, the BlueMod and FHD skins, and a
+network mount (the test folders were on the box, and their files empty).
+
 DreamFin 0.1.30 — release notes
 ===============================
 

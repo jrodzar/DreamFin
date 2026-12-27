@@ -5,6 +5,25 @@ DreamFin is a fork of DreamPlex (a Plex client for Enigma2) with the Plex
 backend replaced by an Emby/Jellyfin one. See `RELEASENOTES.md` for the full
 release notes and `README.md` for lineage and attribution.
 
+0.1.31 — mappings file, "Use Cache for Sections" removed
+--------------------------------------------------------
+* **A path with & " or < no longer breaks the mappings file.** One of those
+  characters in a path left a file that could not be read again: from then on
+  the Mappings screen only answered "Something went wrong while opening
+  mappings xml!". Files written before are read as they are. A file already
+  damaged is not repaired.
+* **"use for Mapping" works on Python 3.** The key (3, then BLUE, in a
+  library) ended in an error before it did anything, on every image with
+  Python 3. With a mappings file that cannot be read it says so and leaves
+  the file alone.
+* **A new mapping gets an id of its own.** That key gave each of its mappings
+  the id 1, and RED on the Mappings screen deletes by id: it took them all at
+  once. Mappings that already share an id keep it, and still go together.
+* **"Use Cache for Sections" and "Cache Folder Path" are gone from the
+  settings**, and "Systemcheck" from the System menu. The option saved each
+  library list to a file that nothing ever read back, and the screen behind
+  "Systemcheck" only deleted those files.
+
 0.1.30 — search box, empty texts in the skins
 ----------------------------------------------
 * **EXIT in the search box stays in the menu.** EXIT in the box of
