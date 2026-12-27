@@ -371,7 +371,6 @@ class DPS_MainMenu(DPH_Screen, DPH_HorizontalMenu, DPH_ScreenHelper):
 
 		mainMenuList.append((_("Settings"), "DPS_Settings", "settingsEntry"))
 		mainMenuList.append((_("Server"), "DPS_Server", "settingsEntry"))
-		mainMenuList.append((_("Systemcheck"), "DPS_SystemCheck", "settingsEntry"))
 
 		self.nextExitIsQuit = False
 

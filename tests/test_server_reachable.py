@@ -332,7 +332,7 @@ class TestAnAutomaticServerThatIsOff(unittest.TestCase):
 		self.assertEqual((self.asked, self.dialogs), (1, []), "it tried again by itself")
 		self.screen["menu"].moveTo("System")
 		self.screen.okbuttonClick()
-		self.assertEqual([entry[0] for entry in self.screen["menu"].list], ["Settings", "Server", "Systemcheck"])
+		self.assertEqual([entry[0] for entry in self.screen["menu"].list], ["Settings", "Server"])
 		self.assertEqual(self.asked, 1)
 
 	def test_yes_asks_again_and_enters_once_it_is_up(self):

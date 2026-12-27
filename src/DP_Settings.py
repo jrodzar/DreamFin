@@ -123,7 +123,6 @@ class DPS_Settings(Screen, ConfigListScreen, HelpableScreen, DPH_PlexScreen):
 		self.cfglist.append(getConfigListEntry(_("> Boxname"), config.plugins.dreamfin.boxName, _("Enter the name of your box, e.g. Livingroom.")))
 		self.cfglist.append(getConfigListEntry(_("> Used Skin"), config.plugins.dreamfin.skin, _("If you change the skin you have to restart at least the GUI!")))
 		self.cfglist.append(getConfigListEntry(_("> Show Plugin in Main Menu"), config.plugins.dreamfin.showInMainMenu, _("Use this to start the plugin direct in the main menu.")))
-		self.cfglist.append(getConfigListEntry(_("> Use Cache for Sections"), config.plugins.dreamfin.useCache, _("Save server answers in cache to speed up a bit.")))
 		self.cfglist.append(getConfigListEntry(_("> Use Picture Cache"), config.plugins.dreamfin.usePicCache, _("Use this only if you do have enough space on your hdd drive or flash.")))
 		self.cfglist.append(getConfigListEntry(_("> Show Player Poster on external LCD"), config.plugins.dreamfin.lcd4linux, _("e.g. lcd4linux")))
 
@@ -179,9 +178,6 @@ class DPS_Settings(Screen, ConfigListScreen, HelpableScreen, DPH_PlexScreen):
 
 		self.configfolderpath = getConfigListEntry(_("> Config Folder Path"), config.plugins.dreamfin.configfolderpath, _("/hdd/dreamfin/config"))
 		self.cfglist.append(self.configfolderpath)
-
-		self.cachefolderpath = getConfigListEntry(_("> Cache Folder Path"), config.plugins.dreamfin.cachefolderpath, _("/hdd/dreamfin/cache"))
-		self.cfglist.append(self.cachefolderpath)
 
 		self.playerTempPath = getConfigListEntry(_("> Player Temp Path"), config.plugins.dreamfin.playerTempPath, _("/tmp"))
 		self.cfglist.append(self.playerTempPath)
@@ -247,9 +243,6 @@ class DPS_Settings(Screen, ConfigListScreen, HelpableScreen, DPH_PlexScreen):
 		elif cur == self.logfolderpath:
 			self.session.openWithCallback(self.savePathConfig, DPS_PathSelector, self.logfolderpath[1].value, "log")
 
-		elif cur == self.cachefolderpath:
-			self.session.openWithCallback(self.savePathConfig, DPS_PathSelector, self.cachefolderpath[1].value, "cache")
-
 		printl("", self, "C")
 
 	#===========================================================================
@@ -274,9 +267,6 @@ class DPS_Settings(Screen, ConfigListScreen, HelpableScreen, DPH_PlexScreen):
 
 			elif myType == "log":
 				self.logfolderpath[1].value = pathValue
-
-			elif myType == "cache":
-				self.cachefolderpath[1].value = pathValue
 
 		config.plugins.dreamfin.save()
 

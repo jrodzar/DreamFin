@@ -188,7 +188,11 @@ class DP_LibMain(Screen):
 		if forceUpdate:
 			source = "plex"
 
-		library, mediaContainer = self.getLibraryData(source, url, nextViewMode, currentViewMode, uuid, forceUpdate)
+		# every list is asked of the server. The section cache below (getLibraryData
+		# and its pickle file) is inherited from DreamPlex and no longer called:
+		# nothing here ever marked an entry as coming from the cache, so the file
+		# was written and never read
+		library, mediaContainer = self.getLibraryDataFromPlex(url, nextViewMode, currentViewMode)
 
 		printl("", self, "C")
 		return library, mediaContainer
