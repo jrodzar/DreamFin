@@ -37,17 +37,19 @@ new options.
   The screen behind "Systemcheck" had one function, deleting those files. A
   box that had the option on behaves like any other.
 
-Checked on an Octagon SF8008 under OpenATV 6.4 and 7.6.0, before and after,
-against Emby 4.10. The settings and the System menu, with the option on: the
-same list, and no file written. The key: three mappings get the ids 1, 2 and
-3, a duplicate is refused, and a folder with & in its name is read back. A
-file already damaged: the key and the Mappings screen show the message and
-leave it as it was. On the Mappings screen, RED takes one row when its id is
-its own and every row of an id that is shared; "Add Entry" was tried once,
-under 7.6.0. The package published here was not installed on a box itself:
-the same code was, under a test version number. Not checked: other OpenATV
-versions, Jellyfin, series and music, the BlueMod and FHD skins, and a
-network mount (the test folders were on the box, and their files empty).
+Checked on an Octagon SF8008 under OpenATV 6.4 and 7.6.0, against Emby 4.10.
+Compared before and after: the settings and the System menu, with the option
+on (the same list, and no file written), and the key (three mappings get the
+ids 1, 2 and 3, a duplicate is refused, and a folder with & in its name is
+read back). Looked at with the new version only: a file already damaged (the
+key and the Mappings screen show the message and leave it as it was), and
+the Mappings screen (RED takes one row when its id is its own and every row
+of an id that is shared; "Add Entry" was tried once, under 7.6.0). The
+package published here was not installed on a box itself: the same code was,
+under a test version number. Not checked: other OpenATV versions, Jellyfin,
+series and music, the BlueMod and FHD skins, and a network mount (the test
+folders were on the box, and their files empty). Corrected on 2026-12-28:
+this paragraph said "before and after" for all of it.
 
 DreamFin 0.1.30 — release notes
 ===============================
