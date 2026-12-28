@@ -1009,8 +1009,11 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 				text = _("Something went wrong while opening mappings xml!")
 			elif self.checkForDuplicateMapping(serverID, tree, currentRemotePath, currentLocalPath):
 				mappingsObject = DPS_MappingsEntryList([], serverID, tree)
-				mappingsObject.addNewMapping(currentRemotePath, currentLocalPath)
-				text = "Mapping added successfully.\n\nRemotePath: " + str(currentRemotePath) + "\nLocalPath: " + str(currentLocalPath)
+				if mappingsObject.addNewMapping(currentRemotePath, currentLocalPath):
+					text = "Mapping added successfully.\n\nRemotePath: " + str(currentRemotePath) + "\nLocalPath: " + str(currentLocalPath)
+				else:
+					# readable a few lines up and not any more: nothing was added
+					text = _("Something went wrong while opening mappings xml!")
 			else:
 				text = "Duplicate mapping detected.\n\nRemotePath: " + str(currentRemotePath) + "\nLocalPath: " + str(currentLocalPath) + "\n\nWe are not saving this!"
 		else:

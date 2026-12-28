@@ -208,7 +208,9 @@ class DPS_Mappings(Screen):
 			printl("remotePath: " + str(callback), self, "D")
 			self.remotePath = str(callback)
 
-			self["content"].addNewMapping(self.remotePath, self.localPath)
+			if not self["content"].addNewMapping(self.remotePath, self.localPath):
+				# the file stopped being readable while this screen was open
+				self.session.open(MessageBox, _("Something went wrong while opening mappings xml!"), MessageBox.TYPE_INFO)
 		else:
 			self.session.open(MessageBox, _("Adding new mapping was not completed"), MessageBox.TYPE_INFO)
 
@@ -226,7 +228,9 @@ class DPS_Mappings(Screen):
 			currentId = content[1][7]
 			printl("currentId: " + str(currentId), self, "D")
 
-			self["content"].deleteSelectedMapping(currentId)
+			if not self["content"].deleteSelectedMapping(currentId):
+				# the file stopped being readable while this screen was open
+				self.session.open(MessageBox, _("Something went wrong while opening mappings xml!"), MessageBox.TYPE_INFO)
 		self.close()
 
 		printl("", self, "C")
@@ -302,6 +306,13 @@ class DPS_MappingsEntryList(MenuList):
 	def deleteSelectedMapping(self, mappingId):
 		printl("", self, "S")
 		tree = getXmlContent(self.location)
+		if tree is None:
+			# the file was readable when the screen opened and is not any
+			# more: nothing is looked up in it and it is left as it is
+			printl("the mappings file cannot be read, leaving it as it is", self, "E")
+			printl("", self, "C")
+			return False
+
 		printl("serverID: " + str(self.serverID), self, "D")
 		for server in tree.findall("server"):
 			printl("servername: " + str(server.get('id')), self, "D")
@@ -313,6 +324,7 @@ class DPS_MappingsEntryList(MenuList):
 						server.remove(mapping)
 						writeXmlContent(tree, self.location)
 		printl("", self, "C")
+		return True
 
 	#===========================================================================
 	#
@@ -338,6 +350,12 @@ class DPS_MappingsEntryList(MenuList):
 		printl("", self, "S")
 
 		tree = getXmlContent(self.location)
+		if tree is None:
+			# the file was readable when the screen opened and is not any
+			# more: nothing is added and it is left as it is
+			printl("the mappings file cannot be read, leaving it as it is", self, "E")
+			printl("", self, "C")
+			return False
 
 		printl("remotePath: " + str(remotePath), self, "D")
 		printl("localPath: " + str(localPath), self, "D")
@@ -375,6 +393,8 @@ class DPS_MappingsEntryList(MenuList):
 			writeXmlContent(tree, self.location)
 
 			# now lets go through the xml again to add the mapping to the server
-			self.addNewMapping(remotePath, localPath)
+			printl("", self, "C")
+			return self.addNewMapping(remotePath, localPath)
 
 		printl("", self, "C")
+		return True

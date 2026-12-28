@@ -13,6 +13,11 @@ only place a mapping can be deleted from.
 which only Python 2 has: on every image from OpenATV 7.0 on, the key raised
 before it did anything.
 
+GREEN and RED on the Mappings screen read the file again before they write.
+A file that could be read when the screen opened and could not any more made
+both of them raise: they now say what the screen says when it cannot open
+the file, and leave it as it is.
+
 DP_Mappings and DP_View cannot be imported offline (they are enigma2
 screens), so the two real classes of DP_Mappings - their own __init__
 included - and the real methods of DP_View are compiled out of the source and
@@ -403,6 +408,128 @@ class TestAFileFromTheReleasedVersion(_BoxCase):
 		self.assertEqual(self.box.onDisk(), DAMAGED_FILE)
 
 
+# what the Mappings screen may find the next time it reads a file it could
+# read when it opened: (what happened to the file, the file now)
+NO_LONGER_READABLE = [
+	("the released version added a path with an ampersand", DAMAGED_FILE),
+	("it was cut short", RELEASED_FILE[:60]),
+	("it is empty", b""),
+	("it is not XML", b"mappings\n"),
+]
+
+
+class TestTheFileBreaksWhileTheScreenIsOpen(_BoxCase):
+	"""The Mappings screen reads the file when it opens, and GREEN and RED
+	read it again before they write. A file that was fine the first time and
+	cannot be read the second made both keys raise. They give the answer the
+	screen gives when it cannot open the file, and leave the file as it is."""
+
+	def opened(self, later):
+		"""A box with its Mappings screen open on two mappings, and the file
+		as it is after that (None: no file any more)."""
+		box = self.fresh()
+		box.put(RELEASED_FILE)
+		screen = box.openMappings()
+		self.assertFalse(screen.error)
+		self.assertEqual(len(screen["content"].list), 2)
+		if later is None:
+			os.remove(box.location)
+		else:
+			box.put(later)
+		return box, screen
+
+	def green(self, screen, picked=None):
+		"""GREEN: a folder of the server picked from the list or, with none
+		picked, the path typed on the on-screen keyboard."""
+		if picked:
+			screen.setSelectedRemotePath((picked, picked, 0))
+			screen.setLocalPathCallback("/media/net/new/", "mapping")
+		else:
+			screen.setLocalPathCallback("/media/net/new/", "mapping")
+			screen.setRemotePathCallback("/volume1/new/")
+
+	def test_green_says_so_and_leaves_the_file(self):
+		for what, later in NO_LONGER_READABLE:
+			for picked in (None, "/volume1/new/"):
+				box, screen = self.opened(later)
+				self.green(screen, picked)
+				self.assertEqual(box.session.messages(), [UNREADABLE], what)
+				self.assertEqual(box.onDisk(), later, what)
+				self.assertTrue(screen.closed, what)
+
+	def test_red_says_so_and_leaves_the_file(self):
+		for what, later in NO_LONGER_READABLE:
+			box, screen = self.opened(later)
+			screen["content"].moveToIndex(1)
+			screen.redKey()
+			self.assertEqual(box.session.messages(), [UNREADABLE], what)
+			self.assertEqual(box.onDisk(), later, what)
+			self.assertTrue(screen.closed, what)
+
+	def test_a_file_that_can_still_be_read_gets_no_message(self):
+		for picked in (None, "/volume1/new/"):
+			box, screen = self.opened(RELEASED_FILE)
+			self.green(screen, picked)
+			self.assertTrue(screen.closed)
+			box.delete(0)
+			self.assertEqual(box.session.messages(), [])
+			self.assertEqual(box.shown(), [
+				("2", "/media/net/videos/", "C:\\Videos\\"),
+				("3", "/media/net/new/", "/volume1/new/"),
+			])
+
+	def test_the_first_mapping_of_a_server_gets_no_message_either(self):
+		"""It takes two passes over the file: one writes the node of the
+		server, the next one adds the mapping. The answer is the last one."""
+		self.box.put(RELEASED_FILE)
+		self.box.add("/volume9/films/", "/media/net/nine/", serverID="9")
+		self.assertEqual(self.box.session.messages(), [])
+		self.assertEqual(self.box.shown("9"), [("1", "/media/net/nine/", "/volume9/films/")])
+
+		nothing = self.fresh()  # not even a file
+		nothing.add("/volume9/films/", "/media/net/nine/", serverID="9")
+		self.assertEqual(nothing.session.messages(), [])
+		self.assertEqual(nothing.shown("9"), [("1", "/media/net/nine/", "/volume9/films/")])
+
+	def test_the_file_breaks_between_the_two_passes(self):
+		"""The node of the server is written, and the file cannot be read
+		when the mapping is to be added: that is the answer."""
+		box = self.fresh()
+		box.put(RELEASED_FILE)
+		screen = box.openMappings("9")
+		self.assertFalse(screen.error)
+		written = box.classes["writeXmlContent"]
+		writes = []
+
+		def writtenAndThenBroken(tree, location):
+			written(tree, location)
+			writes.append(box.onDisk())
+			box.put(DAMAGED_FILE)
+
+		box.classes["writeXmlContent"] = writtenAndThenBroken
+		self.green(screen)
+		self.assertEqual(len(writes), 1)
+		self.assertIn(b'<server id="9"', writes[0])
+		self.assertEqual(box.session.messages(), [UNREADABLE])
+		self.assertEqual(box.onDisk(), DAMAGED_FILE)
+		self.assertTrue(screen.closed)
+
+	def test_a_file_that_is_gone_is_not_a_file_that_cannot_be_read(self):
+		"""GREEN starts the file again, as it did, and RED finds nothing to
+		take: neither has anything to complain about."""
+		box, screen = self.opened(None)
+		self.green(screen)
+		self.assertEqual(box.session.messages(), [])
+		self.assertEqual(box.shown(), [("1", "/media/net/new/", "/volume1/new/")])
+
+		box, screen = self.opened(None)
+		screen["content"].moveToIndex(1)
+		screen.redKey()
+		self.assertEqual(box.session.messages(), [])
+		self.assertEqual(box.onDisk(), b"<xml></xml>")
+		self.assertTrue(screen.closed)
+
+
 def _view_class(box):
 	"""A library view with the real "use for Mapping" methods of DP_View."""
 	wanted = ["useForMappingHelper", "checkForDuplicateMapping", "reduceMappings"]
@@ -504,6 +631,43 @@ class TestUseForMapping(_KeyCase):
 		self.press("/volume1/video/alien.mkv", "/hdd/movie/alien.mkv")
 		self.assertEqual(self.box.session.messages(), ["\n" + UNREADABLE])
 		self.assertEqual(self.box.onDisk(), DAMAGED_FILE)
+
+
+class TestTheFileBreaksUnderTheKey(_KeyCase):
+	"""The BLUE key reads the file to look for a duplicate, and the list
+	reads it again to add the mapping. If it stops being readable between
+	the two, nothing is added: the key says that, and not "added"."""
+
+	ALIEN = ("/volume1/video/alien.mkv", "/hdd/movie/alien.mkv")
+
+	def press(self, later):
+		"""The key on a box with two mappings. Once it has looked for a
+		duplicate, the file is replaced by `later` (None: left as it is)."""
+		box = self.box
+		box.put(RELEASED_FILE)
+		view = self.View(*self.ALIEN)
+		real = self.View.checkForDuplicateMapping
+
+		def lookedUp(*args):
+			unique = real(view, *args)
+			if later is not None:
+				box.put(later)
+			return unique
+
+		view.checkForDuplicateMapping = lookedUp
+		view.useForMappingHelper()
+
+	def test_it_is_not_reported_as_added(self):
+		self.press(DAMAGED_FILE)
+		self.assertEqual(self.box.session.messages(), ["\n" + UNREADABLE])
+		self.assertEqual(self.box.onDisk(), DAMAGED_FILE)
+
+	def test_a_file_that_did_not_break_is(self):
+		self.press(None)
+		messages = self.box.session.messages()
+		self.assertEqual(len(messages), 1)
+		self.assertTrue(messages[0].startswith("\nMapping added successfully."), messages)
+		self.assertEqual(self.box.shown()[-1], ("3", "/hdd/movie/", "/volume1/video/"))
 
 
 class TestTheIdOfANewMapping(_KeyCase):
