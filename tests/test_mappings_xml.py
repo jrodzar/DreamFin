@@ -18,6 +18,13 @@ A file that could be read when the screen opened and could not any more made
 both of them raise: they now say what the screen says when it cannot open
 the file, and leave it as it is.
 
+The key leaves out the folders that both paths end in. Its helper looked for
+the name of each as a piece of text, anywhere in both paths, and cut them
+where it first came: "music" was found in "music.box", and a folder that a
+path had twice was cut at the first one. What it stored then did not lead
+from the path of the server to the file on the box. Now a name counts when it
+is the last one of both paths, and the whole of it.
+
 DP_Mappings and DP_View cannot be imported offline (they are enigma2
 screens), so the two real classes of DP_Mappings - their own __init__
 included - and the real methods of DP_View are compiled out of the source and
@@ -532,7 +539,7 @@ class TestTheFileBreaksWhileTheScreenIsOpen(_BoxCase):
 
 def _view_class(box):
 	"""A library view with the real "use for Mapping" methods of DP_View."""
-	wanted = ["useForMappingHelper", "checkForDuplicateMapping", "reduceMappings"]
+	wanted = ["useForMappingHelper", "checkForDuplicateMapping", "reduceMappings", "getIndexOfLastName"]
 	node = [n for n in _parse(VIEW).body if isinstance(n, ast.ClassDef) and n.name == "DP_View"][0]
 	picked = [n for n in node.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
 	assert sorted(n.name for n in picked) == sorted(wanted), [n.name for n in picked]
@@ -631,6 +638,89 @@ class TestUseForMapping(_KeyCase):
 		self.press("/volume1/video/alien.mkv", "/hdd/movie/alien.mkv")
 		self.assertEqual(self.box.session.messages(), ["\n" + UNREADABLE])
 		self.assertEqual(self.box.onDisk(), DAMAGED_FILE)
+
+
+class TestTheFoldersOfAMapping(_KeyCase):
+	"""The folders that both paths end in are left out: the last ones, and
+	whole names. What is stored has to lead from the path the server gives to
+	the file on the box."""
+
+	def mapping(self, serverPath, foundAt):
+		"""What the key stores for a title with that path on the server whose
+		file is at that one on the box: (part of the server, part of the box)."""
+		self.press(serverPath, foundAt)
+		messages = self.box.session.messages()
+		self.assertEqual(len(messages), 1)
+		self.assertIn("Mapping added successfully.", messages[0])
+		rows = self.box.shown()
+		self.assertEqual(len(rows), 1)
+		number, boxPart, serverPart = rows[0]
+		self.assertEqual(number, "1")
+		# each part is the beginning of its path, and what follows the part of
+		# the server is what follows the part of the box
+		self.assertEqual(serverPath[:len(serverPart)], serverPart)
+		self.assertEqual(boxPart + serverPath[len(serverPart):].replace("\\", "/"), foundAt)
+		return serverPart, boxPart
+
+	def test_a_folder_of_the_box_whose_name_begins_with_that_of_the_server(self):
+		self.assertEqual(self.mapping("/volume1/music/Film.mkv", "/hdd/net/music.box/Film.mkv"),
+			("/volume1/music/", "/hdd/net/music.box/"))
+
+	def test_a_folder_of_the_box_whose_name_ends_with_that_of_the_server(self):
+		self.assertEqual(self.mapping("/volume1/music/Film.mkv", "/hdd/net/oldmusic/Film.mkv"),
+			("/volume1/music/", "/hdd/net/oldmusic/"))
+
+	def test_a_folder_of_the_server_whose_name_begins_with_that_of_the_box(self):
+		self.assertEqual(self.mapping("/volume1/music.old/Film.mkv", "/hdd/net/music/Film.mkv"),
+			("/volume1/music.old/", "/hdd/net/music/"))
+
+	def test_the_name_inside_that_of_a_folder_further_up_on_the_box(self):
+		self.assertEqual(self.mapping("/volume1/video/Film.mkv", "/hdd/videos-nas/films/Film.mkv"),
+			("/volume1/video/", "/hdd/videos-nas/films/"))
+
+	def test_a_folder_of_that_name_further_up_on_the_box(self):
+		self.assertEqual(self.mapping("/volume1/hdd/Film.mkv", "/hdd/x/Film.mkv"),
+			("/volume1/hdd/", "/hdd/x/"))
+
+	def test_a_folder_that_the_path_of_the_server_has_twice(self):
+		self.assertEqual(self.mapping("/data/films/hd/films/Film.mkv", "/hdd/films/Film.mkv"),
+			("/data/films/hd/", "/hdd/"))
+
+	def test_a_folder_that_the_path_of_the_box_has_twice(self):
+		self.assertEqual(self.mapping("/data/films/Film.mkv", "/hdd/films/copy/films/Film.mkv"),
+			("/data/", "/hdd/films/copy/"))
+
+	def test_the_name_of_the_file_in_that_of_a_folder_of_the_server(self):
+		self.assertEqual(self.mapping("/volume1/Film.mkv.parts/Film.mkv", "/hdd/other/Film.mkv"),
+			("/volume1/Film.mkv.parts/", "/hdd/other/"))
+
+	def test_the_name_of_the_file_in_that_of_a_folder_of_the_box(self):
+		self.assertEqual(self.mapping("/volume1/other/Film.mkv", "/hdd/Film.mkv.parts/Film.mkv"),
+			("/volume1/other/", "/hdd/Film.mkv.parts/"))
+
+	def test_names_that_differ_in_their_capitals_are_not_the_same(self):
+		self.assertEqual(self.mapping("/volume1/Films/Film.mkv", "/hdd/net/films/Film.mkv"),
+			("/volume1/Films/", "/hdd/net/films/"))
+
+	def test_a_folder_with_an_accent_that_both_end_in(self):
+		self.assertEqual(self.mapping("/volume1/Pel·lícules/Film.mkv", "/hdd/net/Pel·lícules/Film.mkv"),
+			("/volume1/", "/hdd/net/"))
+
+	def test_all_the_folders_of_the_box_are_at_the_end_of_those_of_the_server(self):
+		self.assertEqual(self.mapping("/mnt/hdd/Films/Film.mkv", "/hdd/Films/Film.mkv"), ("/mnt/", "/"))
+
+	def test_the_same_path_on_both(self):
+		self.assertEqual(self.mapping("/hdd/Films/Film.mkv", "/hdd/Films/Film.mkv"), ("/", "/"))
+
+	def test_a_title_at_the_top_of_the_server(self):
+		self.assertEqual(self.mapping("/Film.mkv", "/hdd/net/Film.mkv"), ("/", "/hdd/net/"))
+
+	def test_the_drive_of_a_windows_path_stays(self):
+		self.assertEqual(self.mapping("C:\\Videos\\Film.mkv", "/hdd/Videos/Film.mkv"), ("C:\\", "/hdd/"))
+
+	def test_a_path_of_the_server_without_a_folder_is_left_whole(self):
+		# never a part of the server with nothing in it
+		self.assertEqual(self.mapping("Film.mkv", "/hdd/net/Film.mkv"), ("Film.mkv", "/hdd/net/Film.mkv"))
 
 
 class TestTheFileBreaksUnderTheKey(_KeyCase):
