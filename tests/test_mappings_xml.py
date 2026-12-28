@@ -25,10 +25,22 @@ path had twice was cut at the first one. What it stored then did not lead
 from the path of the server to the file on the box. Now a name counts when it
 is the last one of both paths, and the whole of it.
 
-DP_Mappings and DP_View cannot be imported offline (they are enigma2
-screens), so the two real classes of DP_Mappings - their own __init__
-included - and the real methods of DP_View are compiled out of the source and
-run on stand-ins for enigma2. __common__, which reads and writes the file, is
+GREEN on the Mappings screen opened a list of the folders of the server
+first, and here that list is always empty: a box with nothing in it, only
+there to be left again. And the on-screen keyboard came up with three example
+paths in it, as its text: accepted as they were, they were the new mapping.
+Now GREEN goes to the folders of the box when there is no list, and the
+keyboard starts empty.
+
+"Cancel" and EXIT of the folder selector answered with the folder under the
+cursor, as "Ok" does: the mapping went on, and a folder row of the settings
+took that folder. They answer with no folder now.
+
+DP_Mappings, DP_PathSelector, DP_Settings and DP_View cannot be imported
+offline (they are enigma2 screens), so the two real classes of DP_Mappings
+and the real DPS_PathSelector - their own __init__ included - and the real
+methods of DP_View and DP_Settings are compiled out of the source and run on
+stand-ins for enigma2. __common__, which reads and writes the file, is
 the real module. The tests look at what is left on the box and at what the
 user is shown, not at how it is written.
 """
@@ -52,9 +64,13 @@ from src import __common__ as common  # noqa: E402
 SRC = os.path.join(helpers.REPO_ROOT, "src")
 MAPPINGS = os.path.join(SRC, "DP_Mappings.py")
 VIEW = os.path.join(SRC, "DP_View.py")
+SELECTOR = os.path.join(SRC, "DP_PathSelector.py")
+SETTINGS = os.path.join(SRC, "DP_Settings.py")
 FAKE_PACKAGE = "dreamfin_mappings_standin"
 
 UNREADABLE = "Something went wrong while opening mappings xml!"
+NOT_COMPLETED = "Adding new mapping was not completed"
+KEYBOARD_TITLE = "Enter your remote path segment here:"
 
 # what the released writer (0.1.30) left on a box for two ordinary mappings,
 # byte for byte, and what it left after a third one with an ampersand
@@ -113,12 +129,15 @@ class _Session(object):
 	"""Remembers what a screen asked to open; nothing is shown."""
 	def __init__(self):
 		self.opened = []
+		self.waiting = []
 
 	def open(self, screen, *args, **kwargs):
 		self.opened.append((screen, args, kwargs))
+		self.waiting.append(None)
 
 	def openWithCallback(self, callback, screen, *args, **kwargs):
 		self.opened.append((screen, args, kwargs))
+		self.waiting.append(callback)
 
 	def messages(self):
 		return [args[0] for screen, args, kwargs in self.opened if screen is _MessageBox]
@@ -535,6 +554,336 @@ class TestTheFileBreaksWhileTheScreenIsOpen(_BoxCase):
 		self.assertEqual(box.session.messages(), [])
 		self.assertEqual(box.onDisk(), b"<xml></xml>")
 		self.assertTrue(screen.closed)
+
+
+class _FileList(object):
+	"""enigma2's FileList as far as the selector asks it: the rows, (name,
+	path), and the one the cursor is on. It opens on the first row, as the
+	real one does."""
+	rows = [("<List of Storage Devices>", None), ("hdd", "/hdd/"), ("media", "/media/")]
+
+	def __init__(self, directory, **kwargs):
+		self.directory = directory
+		self.index = 0
+
+	def getSelection(self):
+		return (self.rows[self.index][1], True)
+
+	def down(self):
+		self.index += 1
+
+
+class _PlexScreen(object):
+	def __init__(self):
+		pass
+
+	def setColorFunctionIcons(self):
+		pass
+
+
+class _AnsweringScreen(_Screen):
+	"""A Screen that is opened to be answered: what it was closed with."""
+	def __init__(self, session=None):
+		_Screen.__init__(self, session)
+		self.onLayoutFinish = []
+		self.answer = None
+
+	def close(self, *args):
+		self.closed = True
+		self.answer = args
+
+	def setTitle(self, title):
+		pass
+
+
+def _selector_class(rows=None):
+	"""DPS_PathSelector as it is in the source, its keys included: the
+	ActionMap stand-in is the table of what each key runs."""
+	nodes = [node for node in _parse(SELECTOR).body if isinstance(node, ast.ClassDef)]
+	assert [node.name for node in nodes] == ["DPS_PathSelector"], nodes
+	fileList = _FileList if rows is None else type("_FileListOf", (_FileList,), {"rows": rows})
+	scope = {
+		"__name__": FAKE_PACKAGE + ".DP_PathSelector",
+		"Screen": _AnsweringScreen,
+		"DPH_PlexScreen": _PlexScreen,
+		"ActionMap": lambda contexts, actions, prio=0: actions,
+		"FileList": fileList,
+		"Label": _Widget,
+		"Pixmap": _Widget,
+		"getGuiElements": lambda: {},
+		"printl": _quiet,
+		"_": lambda text: text,
+	}
+	exec(compile(_module(nodes), SELECTOR, "exec"), scope)
+	return scope["DPS_PathSelector"]
+
+
+def _methods(path, className, wanted, scope):
+	"""The real methods of a class that is not built here."""
+	node = [n for n in _parse(path).body if isinstance(n, ast.ClassDef) and n.name == className][0]
+	picked = [n for n in node.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
+	assert sorted(n.name for n in picked) == sorted(wanted), [n.name for n in picked]
+	exec(compile(_module(picked), path, "exec"), scope)
+	return scope
+
+
+class _GreenCase(_BoxCase):
+	"""GREEN on the Mappings screen, followed the way the box follows it:
+	every screen that is opened is answered through the one that waits for
+	it. The folder selector is the real one."""
+
+	def setUp(self):
+		_BoxCase.setUp(self)
+		self.box.put(RELEASED_FILE)
+		self.Selector = _selector_class()
+		self.box.classes["DPS_PathSelector"] = self.Selector
+
+	def mappings(self, serverpaths=()):
+		screen = self.box.classes["DPS_Mappings"](self.box.session, "1", list(serverpaths))
+		self.assertFalse(screen.error)
+		return screen
+
+	def names(self):
+		"""What has been opened so far, in order."""
+		known = dict((id(self.box.classes[name]), name) for name in ("ChoiceBox", "VirtualKeyBoard", "DPS_PathSelector"))
+		known[id(_MessageBox)] = "MessageBox"
+		return [known[id(screen)] for screen, args, kwargs in self.box.session.opened]
+
+	def last(self):
+		return self.box.session.opened[-1]
+
+	def answer(self, *answer):
+		"""The screen on top is closed with this."""
+		self.box.session.waiting[-1](*answer)
+
+	def selector(self, key, down=1):
+		"""The folder selector on top, as it was asked for: the cursor is
+		moved down and the key is pressed. Its answer goes to who waits."""
+		screen, args, kwargs = self.last()
+		self.assertIs(screen, self.Selector)
+		selector = screen(self.box.session, *args, **kwargs)
+		for step in range(down):
+			selector["filelist"].down()
+		selector["actions"][key]()
+		self.assertTrue(selector.closed)
+		self.answer(*selector.answer)
+		return selector
+
+
+class TestGreenAddEntry(_GreenCase):
+	"""GREEN, "Add Entry": the folder on the box and then the path of the
+	server, typed. No list of folders of the server ever comes here."""
+
+	def test_green_goes_straight_to_the_folders_of_the_box(self):
+		screen = self.mappings()
+		screen.greenKey()
+		self.assertEqual(self.names(), ["DPS_PathSelector"])
+		self.assertEqual(self.last()[1], ("/", "mapping"))
+		self.assertFalse(screen.closed)
+
+	def test_with_folders_of_the_server_the_list_is_asked_first(self):
+		screen = self.mappings(["/volume1/films/", "/volume1/series/"])
+		screen.greenKey()
+		self.assertEqual(self.names(), ["ChoiceBox"])
+		self.assertEqual(self.last()[2]["list"], [
+			("/volume1/films/", "/volume1/films/", 0),
+			("/volume1/series/", "/volume1/series/", 1),
+		])
+		# left with nothing picked: the path will be typed
+		self.answer(None)
+		self.assertEqual(self.names(), ["ChoiceBox", "DPS_PathSelector"])
+		self.selector("green")
+		self.assertEqual(self.names(), ["ChoiceBox", "DPS_PathSelector", "VirtualKeyBoard"])
+
+	def test_one_picked_from_the_list_needs_no_keyboard(self):
+		screen = self.mappings(["/volume1/films/", "/volume1/series/"])
+		screen.greenKey()
+		self.answer(("/volume1/series/", "/volume1/series/", 1))
+		self.selector("green")
+		self.assertEqual(self.names(), ["ChoiceBox", "DPS_PathSelector"])
+		self.assertTrue(screen.closed)
+		self.assertEqual(self.box.shown()[-1], ("3", "/hdd/", "/volume1/series/"))
+
+	def test_the_keyboard_starts_empty(self):
+		screen = self.mappings()
+		screen.greenKey()
+		self.selector("green")
+		self.assertEqual(self.names(), ["DPS_PathSelector", "VirtualKeyBoard"])
+		self.assertEqual(self.last()[2], {"title": KEYBOARD_TITLE, "text": ""})
+
+	def test_the_keyboard_accepted_as_it_opens_adds_nothing(self):
+		"""With the three examples in it, that was a mapping to them."""
+		screen = self.mappings()
+		screen.greenKey()
+		self.selector("green")
+		self.answer(self.last()[2]["text"])
+		self.assertEqual(self.box.session.messages(), [NOT_COMPLETED])
+		self.assertEqual(self.box.onDisk(), RELEASED_FILE)
+		self.assertTrue(screen.closed)
+
+	def test_left_with_exit_the_keyboard_adds_nothing(self):
+		screen = self.mappings()
+		screen.greenKey()
+		self.selector("green")
+		self.answer(None)
+		self.assertEqual(self.box.session.messages(), [NOT_COMPLETED])
+		self.assertEqual(self.box.onDisk(), RELEASED_FILE)
+		self.assertTrue(screen.closed)
+
+	def test_the_path_that_is_typed_is_the_mapping(self):
+		for what, remote, local in AWKWARD:
+			box = self.fresh()
+			box.put(RELEASED_FILE)
+			box.classes["DPS_PathSelector"] = self.Selector
+			self.box = box
+			screen = self.mappings()
+			screen.greenKey()
+			self.selector("green")
+			self.answer(remote)
+			self.assertEqual(box.session.messages(), [], what)
+			self.assertEqual(box.shown()[-1], ("3", "/hdd/", remote), what)
+			self.assertTrue(screen.closed, what)
+
+
+class TestCancelOfTheFolderSelector(_GreenCase):
+	"""RED "Cancel" and EXIT of the folder selector choose no folder."""
+
+	def pressed(self, key, down, rows=None, initDir="/", myType="mapping"):
+		selector = _selector_class(rows)(self.box.session, initDir, myType)
+		for step in range(down):
+			selector["filelist"].down()
+		selector["actions"][key]()
+		self.assertTrue(selector.closed)
+		return selector.answer
+
+	def test_cancel_and_exit_answer_with_no_folder(self):
+		for key in ("red", "back"):
+			for down in (0, 1, 2):
+				self.assertEqual(self.pressed(key, down), (None, "mapping"), (key, down))
+
+	def test_ok_answers_with_the_folder_under_the_cursor(self):
+		self.assertEqual(self.pressed("green", 0), (None, "mapping"))
+		self.assertEqual(self.pressed("green", 1), ("/hdd/", "mapping"))
+		self.assertEqual(self.pressed("green", 2), ("/media/", "mapping"))
+
+	def test_cancelled_on_a_folder_no_mapping_is_added(self):
+		for key in ("red", "back"):
+			box = self.fresh()
+			box.put(RELEASED_FILE)
+			box.classes["DPS_PathSelector"] = self.Selector
+			self.box = box
+			screen = self.mappings()
+			screen.greenKey()
+			self.selector(key)
+			self.assertEqual(self.names(), ["DPS_PathSelector", "MessageBox"], key)
+			self.assertEqual(box.session.messages(), [NOT_COMPLETED], key)
+			self.assertEqual(box.onDisk(), RELEASED_FILE, key)
+			self.assertTrue(screen.closed, key)
+
+	def test_cancelled_after_a_folder_of_the_server_was_picked(self):
+		"""Nothing was left to ask: the mapping was written as "Cancel" was
+		pressed."""
+		for key in ("red", "back"):
+			box = self.fresh()
+			box.put(RELEASED_FILE)
+			box.classes["DPS_PathSelector"] = self.Selector
+			self.box = box
+			screen = self.mappings(["/volume1/films/"])
+			screen.greenKey()
+			self.answer(("/volume1/films/", "/volume1/films/", 0))
+			self.selector(key)
+			self.assertEqual(box.session.messages(), [NOT_COMPLETED], key)
+			self.assertEqual(box.onDisk(), RELEASED_FILE, key)
+			self.assertTrue(screen.closed, key)
+
+	def test_ok_on_the_row_without_a_folder_adds_nothing_either(self):
+		screen = self.mappings()
+		screen.greenKey()
+		self.selector("green", down=0)
+		self.assertEqual(self.box.session.messages(), [NOT_COMPLETED])
+		self.assertEqual(self.box.onDisk(), RELEASED_FILE)
+		self.assertTrue(screen.closed)
+
+
+class _SettingsFile(object):
+	def __init__(self):
+		self.saves = 0
+
+	def save(self):
+		self.saves += 1
+
+
+class TestCancelOnAFolderRowOfTheSettings(_BoxCase):
+	"""General Settings opens the same selector on the folder a row holds.
+	The cursor starts on its first row, and inside a folder that row is the
+	folder above: opened and left again, the row took the folder above."""
+
+	ROWS = [("media", "mediafolderpath"), ("config", "configfolderpath"), ("player", "playerTempPath"), ("log", "logfolderpath")]
+	HELD = "/media/hdd/dreamfin/media/"
+	INSIDE = [("<Parent Directory>", "/media/hdd/dreamfin/"), ("posters", "/media/hdd/dreamfin/media/posters/")]
+
+	def setUp(self):
+		_BoxCase.setUp(self)
+		self.Selector = _selector_class(self.INSIDE)
+		self.file = _SettingsFile()
+		scope = {
+			"printl": _quiet,
+			"config": _Bag(plugins=_Bag(dreamfin=self.file)),
+			"DPS_PathSelector": self.Selector,
+		}
+		methods = _methods(SETTINGS, "DPS_Settings", ["ok", "savePathConfig"], scope)
+
+		class Settings(dict):
+			"""The settings screen as far as OK on a folder row goes."""
+			def __init__(inner, session):
+				dict.__init__(inner)
+				inner.session = session
+				for myType, name in self.ROWS:
+					setattr(inner, name, (name, _Value(self.HELD)))
+
+		Settings.ok = methods["ok"]
+		Settings.savePathConfig = methods["savePathConfig"]
+		self.Settings = Settings
+
+	def row(self, name, key, down=0):
+		"""OK on that row, and the key in the selector it opens. Answers with
+		the folder the row holds afterwards."""
+		session = _Session()
+		settings = self.Settings(session)
+		settings["config"] = _MenuList([getattr(settings, name)])
+		settings.ok()
+		(screen, args, kwargs), waiting = session.opened[-1], session.waiting[-1]
+		self.assertIs(screen, self.Selector)
+		self.assertEqual(args[0], self.HELD)
+		selector = screen(session, *args, **kwargs)
+		for step in range(down):
+			selector["filelist"].down()
+		selector["actions"][key]()
+		waiting(*selector.answer)
+		return getattr(settings, name)[1].value
+
+	def test_opened_and_left_again_the_row_keeps_its_folder(self):
+		for myType, name in self.ROWS:
+			for key in ("red", "back"):
+				self.assertEqual(self.row(name, key), self.HELD, (myType, key))
+
+	def test_cancelled_on_another_folder_the_row_keeps_its_folder(self):
+		for myType, name in self.ROWS:
+			for key in ("red", "back"):
+				self.assertEqual(self.row(name, key, down=1), self.HELD, (myType, key))
+
+	def test_ok_gives_the_row_the_folder_under_the_cursor(self):
+		for myType, name in self.ROWS:
+			self.assertEqual(self.row(name, "green"), "/media/hdd/dreamfin/", myType)
+			self.assertEqual(self.row(name, "green", down=1), "/media/hdd/dreamfin/media/posters/", myType)
+
+	def test_each_row_asks_for_its_own_kind(self):
+		for myType, name in self.ROWS:
+			session = _Session()
+			settings = self.Settings(session)
+			settings["config"] = _MenuList([getattr(settings, name)])
+			settings.ok()
+			self.assertEqual(session.opened[-1][1], (self.HELD, myType))
 
 
 def _view_class(box):

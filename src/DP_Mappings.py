@@ -160,7 +160,12 @@ class DPS_Mappings(Screen):
 			functionList.append((serverpaths, serverpaths, indexCount, ))
 			indexCount += 1
 
-		self.session.openWithCallback(self.setSelectedRemotePath, ChoiceBox, title=_("Select folder"), list=functionList)
+		if functionList:
+			self.session.openWithCallback(self.setSelectedRemotePath, ChoiceBox, title=_("Select folder"), list=functionList)
+		else:
+			# no folder of the server to pick from: the box would be empty and
+			# only there to be left again, so the folder of the box comes first
+			self.setSelectedRemotePath()
 #		self.session.openWithCallback(self.setLocalPathCallback, DPS_PathSelector, "/", "mapping")
 
 		printl("", self, "C")
@@ -193,7 +198,10 @@ class DPS_Mappings(Screen):
 			if self.choice:
 				self.setRemotePathCallback(self.choice)
 			else:
-				self.session.openWithCallback(self.setRemotePathCallback, VirtualKeyBoard, title=(_("Enter your remote path segment here:")), text="C:\\Videos or /volume1/videos or \\\\SERVER\\Videos\\")
+				# the field starts empty. It used to start with three examples in
+				# it, as its text: they had to be deleted before the path could be
+				# typed, and accepted as they were they became the mapping
+				self.session.openWithCallback(self.setRemotePathCallback, VirtualKeyBoard, title=(_("Enter your remote path segment here:")), text="")
 		else:
 			self.session.open(MessageBox, _("Adding new mapping was not completed"), MessageBox.TYPE_INFO)
 			self.close()
