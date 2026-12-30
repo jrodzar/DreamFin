@@ -1,3 +1,55 @@
+DreamFin 0.1.32 — release notes
+===============================
+
+**DreamFin** is an Emby/Jellyfin client for Enigma2 forked from DreamPlex. It
+reuses the DreamPlex user interface and replaces the Plex backend with an
+Emby/Jellyfin one. See `README.md` for setup, lineage and attribution.
+
+New in 0.1.32
+-------------
+
+Fixes around the mappings, and a Cancel that did not cancel. No new options.
+
+- **"use for Mapping" compares whole folder names.** The key (3, then BLUE, in
+  a library) makes a mapping out of the path of a file on the server and its
+  path on the box: it drops the folders that both paths end in. It looked for
+  each of those names as a piece of text, anywhere in the path. With a folder
+  "music" on the server and "music.box" on the box, or with a folder that a
+  path has twice, the mapping did not lead to the file. Now a name counts when
+  it is the last one of both paths, and the whole of it. Mappings stored
+  before stay as they are. DreamFin does not read the mappings when it plays:
+  this changes what the key stores and what the Mappings screen lists.
+
+- **Cancel cancels in the folder selector.** RED ("Cancel") and EXIT answered
+  with the folder under the cursor, as GREEN ("Ok") does. "Add Entry" on the
+  Mappings screen went on as if that folder had been chosen, and the folder
+  rows of the general settings took it. Now nothing is added, and the row
+  keeps the folder it had.
+
+- **"Add Entry" on the Mappings screen goes straight to the folder selector.**
+  An empty box, "Select folder", came up before it and could only be left
+  again. The keyboard for the path of the server, which comes after, opened
+  with examples typed in its field, and accepted as they were they became the
+  mapping. The field starts empty now.
+
+- **A mappings file damaged while the Mappings screen is open** no longer ends
+  in an error. GREEN ("Add Entry") and RED ("Delete Entry") raised an
+  exception. They now say "Something went wrong while opening mappings xml!",
+  close the screen and leave the file as it is.
+
+Checked on an Octagon SF8008. The package published here was installed under
+OpenATV 8.0.1, 7.6.0 and 6.4: the key, on a title whose folder on the box has a
+longer name than the one on the server; "Add Entry", left with RED and with
+EXIT, with nothing typed and with something typed; RED with a damaged mappings
+file; and a short playback from Emby 4.10 and from Jellyfin 12.4. A folder row
+of the general settings, left with RED and with EXIT, only under 8.0.1. Before
+that, under test version numbers, the changes were compared with the version
+each image had (0.1.31 under 7.6.0, 0.1.29 under 6.4): the key on six titles,
+"Add Entry" with RED and EXIT and, under 7.6.0, the damaged file. Not checked
+on a box: a folder repeated in the path of the server (only in the tests on a
+PC), the mappings of a Jellyfin server, other OpenATV versions, the BlueMod and
+FHD skins, and a network mount (the files on the box were empty ones).
+
 DreamFin 0.1.31 — release notes
 ===============================
 

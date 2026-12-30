@@ -5,6 +5,24 @@ DreamFin is a fork of DreamPlex (a Plex client for Enigma2) with the Plex
 backend replaced by an Emby/Jellyfin one. See `RELEASENOTES.md` for the full
 release notes and `README.md` for lineage and attribution.
 
+0.1.32 — "use for Mapping", the folder selector
+-----------------------------------------------
+* **"use for Mapping" compares whole folder names.** The key (3, then BLUE, in
+  a library) looked for each folder as a piece of text, anywhere in the path:
+  with "music" on the server and "music.box" on the box, or with a folder that
+  a path has twice, the mapping did not lead to the file. Mappings stored
+  before stay as they are.
+* **Cancel cancels in the folder selector.** RED ("Cancel") and EXIT answered
+  with the folder under the cursor, as GREEN ("Ok") does. "Add Entry" on the
+  Mappings screen went on with it, and the folder rows of the general settings
+  took it.
+* **"Add Entry" on the Mappings screen goes straight to the folder selector.**
+  An empty box, "Select folder", came up first. The keyboard for the path of
+  the server starts empty: it came with examples typed in its field.
+* **A mappings file damaged while the Mappings screen is open** no longer ends
+  in an error: GREEN and RED say that it cannot be opened and leave it as it
+  is.
+
 0.1.31 — mappings file, "Use Cache for Sections" removed
 --------------------------------------------------------
 * **A path with & " or < no longer breaks the mappings file.** One of those
