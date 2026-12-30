@@ -627,6 +627,19 @@ class TestAPause(PlayerCase):
 		self.player.updateTimeline()
 		self.assertEqual(self.heard()[-1], ("progress", "playback-A", 600, "paused"))
 
+	def test_a_pause_says_where_the_decoder_was(self):
+		"""The clock hears from the decoder once per report, every five
+		seconds. After winding it was still where the last one left it."""
+		self.player.getPlayPosition = lambda: (0, 660 * 90000)
+
+		def silent_once_paused(state):
+			self.player.getPlayPosition = lambda: (0, 0)  # as the box answers in a pause
+
+		self.player.onPlayStateChanged.insert(0, silent_once_paused)
+		self.player.pauseService()
+
+		self.assertEqual(self.heard(), [("progress", "playback-A", 660, "paused")])
+
 	def test_the_end_of_a_pause_is_reported_at_once(self):
 		self.player.pauseService()
 		self.later(120)

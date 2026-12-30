@@ -1367,6 +1367,12 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			self.transcoderHeartbeat.callback.append(self.keepTranscoderAlive)
 			self.transcoderHeartbeat.start(10000, False)
 
+		# the last word of the decoder before the pause. While it lasts the
+		# clock is all there is, see getPlaybackPosition(), and it has not
+		# heard from the decoder since the last report, up to five seconds
+		# ago - much longer ago in playback time after winding
+		self.getPlaybackPosition()
+
 		# the progress ticker is NOT stopped: a paused playback goes on being
 		# reported (as paused) or the server drops the session after a minute.
 		# The clock and the pause report follow the seek state this ends in,
@@ -2429,7 +2435,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	def buildPosterData(self):
 		printl("", self, "S")
 
-		image_prefix = Singleton().getBackendInstance().getServerName().lower()
+		image_prefix = Singleton().getBackendInstance().getImagePrefix()
 		self.poster_postfix = "_poster_" + self.width + "x" + self.height + "_v2.jpg"
 
 		# Honour the same picture-cache convention as the list (DP_View): with

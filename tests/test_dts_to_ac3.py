@@ -957,6 +957,7 @@ class TestTheSetting(unittest.TestCase):
 			widgets = {"config": _Widget()}
 			__getitem__ = lambda self, key: self.widgets[key]
 			addIpSettings = setKeyNames = lambda self: None
+			settingsShown = []
 
 		screen = _Screen()
 		screen.createSetup()

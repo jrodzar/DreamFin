@@ -284,6 +284,9 @@ class DPS_ServerConfig(ConfigListScreen, Screen, DPH_PlexScreen):
 		# keySave can tell a real identity change from any other edit
 		self.identityOnOpen = serverIdentityFingerprint(self.current)
 
+		# every setting that has had a row, see keyCancel()
+		self.settingsShown = []
+
 		self.cfglist = []
 		ConfigListScreen.__init__(self, self.cfglist, session, on_change=self.settingChanged)
 
@@ -401,6 +404,10 @@ class DPS_ServerConfig(ConfigListScreen, Screen, DPH_PlexScreen):
 		if self.current.wol.value:
 			self.cfglist.append(getConfigListEntry(_(" >> Mac address (Size: 12 alphanumeric no seperator) only for WoL"), self.current.wol_mac, _(" ")))
 			self.cfglist.append(getConfigListEntry(_(" >> Wait for server delay (max 180 seconds) only for WoL"), self.current.wol_delay, _(" ")))
+
+		for row in self.cfglist:
+			if not any(row[1] is setting for setting in self.settingsShown):
+				self.settingsShown.append(row[1])
 
 		self["config"].list = self.cfglist
 		self["config"].l.setList(self.cfglist)
@@ -543,6 +550,11 @@ class DPS_ServerConfig(ConfigListScreen, Screen, DPH_PlexScreen):
 
 		if self.newmode == 1:
 			config.plugins.dreamfin.Entries.remove(self.current)
+
+		# the image takes back only the settings that have a row right now
+		for setting in self.settingsShown:
+			setting.cancel()
+
 		ConfigListScreen.cancelConfirm(self, True)
 
 		printl("", self, "C")

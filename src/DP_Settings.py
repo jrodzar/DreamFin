@@ -64,6 +64,9 @@ class DPS_Settings(Screen, ConfigListScreen, HelpableScreen, DPH_PlexScreen):
 
 		self.guiElements = getGuiElements()
 
+		# every setting that has had a row, see giveBackSettings()
+		self.settingsShown = []
+
 		self.cfglist = []
 		ConfigListScreen.__init__(self, self.cfglist, session, on_change=self._changed)
 
@@ -91,6 +94,7 @@ class DPS_Settings(Screen, ConfigListScreen, HelpableScreen, DPH_PlexScreen):
 
 		self["config"].onSelectionChanged.append(self.updateHelp)
 		self.onLayoutFinish.append(self.finishLayout)
+		self.onClose.append(self.giveBackSettings)
 
 		printl("", self, "C")
 
@@ -141,21 +145,11 @@ class DPS_Settings(Screen, ConfigListScreen, HelpableScreen, DPH_PlexScreen):
 
 		# playing themes stops live tv for this reason we enable this only if live stops on startup is set
 		# also backdrops as video needs to turn of live tv
-		if config.plugins.dreamfin.stopLiveTvOnStartup.value:
-			# if backdrop videos are active we have to turn off theme playback
-			if config.plugins.dreamfin.useBackdropVideos.value:
-				config.plugins.dreamfin.playTheme.value = False
-			else:
-				self.cfglist.append(getConfigListEntry(_(">> Play Themes in TV Shows"), config.plugins.dreamfin.playTheme, _("Plays tv show themes automatically.")))
-		else:
-			# if the live startup stops is not set we have to turn of playtheme automatically
-			config.plugins.dreamfin.playTheme.value = False
-			#config.plugins.dreamfin.useBackdropVideos.value = False
+		# what cannot go together is turned off when saving, see turnOffWhatCannotGoTogether()
+		if config.plugins.dreamfin.stopLiveTvOnStartup.value and not config.plugins.dreamfin.useBackdropVideos.value:
+			self.cfglist.append(getConfigListEntry(_(">> Play Themes in TV Shows"), config.plugins.dreamfin.playTheme, _("Plays tv show themes automatically.")))
 
-		if config.plugins.dreamfin.useBackdropVideos.value:
-			config.plugins.dreamfin.fastScroll.value = False
-			config.plugins.dreamfin.liveTvInViews.value = False
-		else:
+		if not config.plugins.dreamfin.useBackdropVideos.value:
 			self.cfglist.append(getConfigListEntry(_("> Use fastScroll as default"), config.plugins.dreamfin.fastScroll, _("No update for addiontal informations in media views to speed up.")))
 			if not config.plugins.dreamfin.stopLiveTvOnStartup.value:
 				self.cfglist.append(getConfigListEntry(_("> Show liveTv in Views instead of backdrops"), config.plugins.dreamfin.liveTvInViews, _("Show live tv while you are navigating through your libs.")))
@@ -192,8 +186,45 @@ class DPS_Settings(Screen, ConfigListScreen, HelpableScreen, DPH_PlexScreen):
 		if config.plugins.dreamfin.debugMode.value:
 			self.cfglist.append(getConfigListEntry(_("> Write debugfile"), config.plugins.dreamfin.writeDebugFile, _("Without this option we just print to console.")))
 
+		for row in self.cfglist:
+			if not any(row[1] is setting for setting in self.settingsShown):
+				self.settingsShown.append(row[1])
+
 		self["config"].list = self.cfglist
 		self["config"].l.setList(self.cfglist)
+
+		printl("", self, "C")
+
+	#===========================================================================
+	#
+	#===========================================================================
+	def turnOffWhatCannotGoTogether(self):
+		printl("", self, "S")
+
+		if config.plugins.dreamfin.useBackdropVideos.value:
+			config.plugins.dreamfin.playTheme.value = False
+			config.plugins.dreamfin.fastScroll.value = False
+			config.plugins.dreamfin.liveTvInViews.value = False
+
+		elif not config.plugins.dreamfin.stopLiveTvOnStartup.value:
+			config.plugins.dreamfin.playTheme.value = False
+
+		printl("", self, "C")
+
+	#===========================================================================
+	#
+	#===========================================================================
+	def giveBackSettings(self):
+		"""
+		Leaving without saving gives every setting its stored value back. The
+		image does it only for the rows on the screen at that moment, and asks
+		nothing when those are as they were. After keySave() the stored value
+		is the new one, so this changes nothing.
+		"""
+		printl("", self, "S")
+
+		for setting in self.settingsShown:
+			setting.cancel()
 
 		printl("", self, "C")
 
@@ -257,18 +288,20 @@ class DPS_Settings(Screen, ConfigListScreen, HelpableScreen, DPH_PlexScreen):
 		if pathValue is not None:
 
 			if myType == "media":
-				self.mediafolderpath[1].value = pathValue
+				setting = self.mediafolderpath[1]
 
 			elif myType == "config":
-				self.configfolderpath[1].value = pathValue
+				setting = self.configfolderpath[1]
 
 			elif myType == "player":
-				self.playerTempPath[1].value = pathValue
+				setting = self.playerTempPath[1]
 
 			elif myType == "log":
-				self.logfolderpath[1].value = pathValue
+				setting = self.logfolderpath[1]
 
-		config.plugins.dreamfin.save()
+			# only the folder: whatever else was changed waits for keySave()
+			setting.value = pathValue
+			setting.save()
 
 		printl("", self, "C")
 
@@ -277,6 +310,8 @@ class DPS_Settings(Screen, ConfigListScreen, HelpableScreen, DPH_PlexScreen):
 	#===========================================================================
 	def keySave(self):
 		printl("", self, "S")
+
+		self.turnOffWhatCannotGoTogether()
 
 		config.plugins.dreamfin.entriescount.save()
 		config.plugins.dreamfin.Entries.save()

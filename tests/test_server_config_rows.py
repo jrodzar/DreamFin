@@ -11,6 +11,12 @@ What the images do on OK, read from their own ConfigList: in 7.6.0 a yes/no is
 flipped and a choice is picked from a menu, and the one thing called is the
 on_change given to ConfigListScreen (7.2 and 8.0.1 have the same methods; they
 were not read further). 6.4 does nothing with OK on either.
+
+EXIT gives every setting its old value back, also the ones whose row is gone.
+The image only looks at the rows of that moment (ConfigListScreen, read in
+6.4, 7.6 and 8.0): "Convert DTS audio to AC3" turned on, then the playback type
+changed to Transcoded, then EXIT, left the option on, and enigma2 stored it
+the next time the entries were saved.
 """
 
 import ast
@@ -24,7 +30,7 @@ from tests import helpers  # noqa: E402
 
 helpers.setup_environment()
 
-from Components.config import ConfigBoolean, ConfigSelection  # noqa: E402
+from Components.config import ConfigBoolean, ConfigElement, ConfigSelection  # noqa: E402
 
 SERVER = os.path.join(helpers.REPO_ROOT, "src", "DP_Server.py")
 
@@ -42,10 +48,19 @@ def _real(*names):
 	module = ast.parse("")
 	module.body = [node for node in _server_config_class().body if isinstance(node, ast.FunctionDef) and node.name in names]
 	assert len(module.body) == len(names)
-	scope = {"printl": lambda *args, **kwargs: None, "_": lambda text: text, "config": helpers.get_config(),
+	scope = {"printl": lambda *args, **kwargs: None, "_": lambda text: text, "config": helpers.get_config(), "ConfigListScreen": _ConfigListScreen,
 		"getConfigListEntry": lambda *row: row, "ConfigBoolean": ConfigBoolean, "ConfigSelection": ConfigSelection}
 	exec(compile(module, SERVER, "exec"), scope)
 	return scope
+
+
+class _ConfigListScreen(object):
+	"""EXIT as the three images do it: the rows on the screen, no others."""
+
+	def cancelConfirm(self, result):
+		for row in self["config"].list:
+			row[1].cancel()
+		self.closed += 1
 
 
 class _List(object):
@@ -63,11 +78,13 @@ class _List(object):
 
 
 def _screen(**settings):
-	scope = _real("createSetup", "settingChanged")
+	scope = _real("createSetup", "settingChanged", "keyCancel")
 
-	class _Screen(object):
+	class _Screen(_ConfigListScreen):
 		createSetup = scope["createSetup"]
 		settingChanged = scope["settingChanged"]
+		keyCancel = scope["keyCancel"]
+		newmode = closed = 0
 		addIpSettings = setKeyNames = lambda self: None
 		__getitem__ = lambda self, key: self.widgets[key]
 
@@ -83,6 +100,7 @@ def _screen(**settings):
 	screen = _Screen()
 	screen.widgets = {"config": _List()}
 	screen.current = helpers.make_server_config(**settings)
+	screen.settingsShown = []
 	screen.createSetup()
 	return screen
 
@@ -128,6 +146,62 @@ class TestTypingDoesNot(unittest.TestCase):
 		for setting, value in ((screen.current.name, "a"), (screen.current.dns, "b"), (screen.current.port, 8097), (screen.current.password, "c")):
 			screen.press_ok(setting, value)
 		self.assertEqual(screen["config"].filled, filled)
+
+
+class TestExitGivesEverythingBack(unittest.TestCase):
+
+	def setUp(self):
+		"""The settings of the stubs have nothing to go back to."""
+		cancel = ConfigElement.cancel
+		self.addCleanup(setattr, ConfigElement, "cancel", cancel)
+		ConfigElement.cancel = lambda setting: setattr(setting, "value", self.stored.get(id(setting), setting.value))
+
+	def open(self, **settings):
+		self.stored = {}
+		screen = _screen(**settings)
+		self.stored = dict((id(setting), setting.value) for setting in vars(screen.current).values() if isinstance(setting, ConfigElement))
+		return screen
+
+	def test_an_option_whose_row_went_away_with_another_one(self):
+		screen = self.open(playbackType="0", dtsToAc3=False)
+		screen.press_ok(screen.current.dtsToAc3, True)
+		screen.press_ok(screen.current.playbackType, "1")
+		self.assertNotIn(screen.current.dtsToAc3, screen.rows())
+
+		screen.keyCancel()
+
+		self.assertEqual((screen.current.playbackType.value, screen.current.dtsToAc3.value), ("0", False))
+		self.assertEqual(screen.closed, 1)
+
+	def test_a_row_that_was_not_there_when_the_screen_opened(self):
+		screen = self.open(playbackType="0", wol=False, wol_mac="000000000000")
+		screen.press_ok(screen.current.wol, True)
+		screen.press_ok(screen.current.wol_mac, "aabbccddeeff")
+		screen.press_ok(screen.current.wol, False)
+
+		screen.keyCancel()
+
+		self.assertEqual((screen.current.wol.value, screen.current.wol_mac.value), (False, "000000000000"))
+
+	def test_every_setting_that_had_a_row(self):
+		screen = self.open(playbackType="0", dtsToAc3=True, wol=True)
+		before = dict(self.stored)
+		had = set()
+		for playbackType, connectionType in (("0", "0"), ("1", "1"), ("2", "0"), ("0", "1")):
+			screen.current.playbackType.value, screen.current.connectionType.value = playbackType, connectionType
+			screen.createSetup()
+			had.update(id(setting) for setting in screen.rows())
+		changed = [setting for setting in vars(screen.current).values() if id(setting) in had]
+		self.assertTrue(len(changed) > 15, len(changed))
+		for setting in changed:
+			setting.value = "changed"
+		screen.current.playbackType.value = "1"
+		screen.current.wol.value = False
+		screen.createSetup()
+
+		screen.keyCancel()
+
+		self.assertEqual([setting.value for setting in changed], [before[id(setting)] for setting in changed])
 
 
 if __name__ == "__main__":

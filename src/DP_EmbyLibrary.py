@@ -30,6 +30,7 @@ import ssl
 import sys
 import time
 import traceback
+from zlib import crc32
 
 from six import PY2
 
@@ -2783,6 +2784,31 @@ class EmbyLibrary(object):
 
 	def getServerName(self):
 		return self.serverConfig_Name
+
+	def getImagePrefix(self):
+		"""
+		What the names of the picture files of this server begin with: the name
+		of the entry. Another server under the same name has titles with the
+		same numbers, so then the address goes with it. Only then: with any
+		other name the pictures already on the box go on being found.
+		"""
+		name = self.serverConfig_Name.lower()
+
+		for entry in config.plugins.dreamfin.Entries:
+			if str(entry.name.value).lower() == name and _addressOf(entry) != self.g_address:
+				address = self.g_address if isinstance(self.g_address, bytes) else self.g_address.encode("utf-8")
+				return "%s-%08x" % (name, crc32(address) & 0xffffffff)
+
+		return name
+
+
+def _addressOf(serverConfig):
+	"""host:port of an entry, whichever way it is reached."""
+	if serverConfig.connectionType.value == "0":
+		host = "%d.%d.%d.%d" % tuple(serverConfig.ip.value)
+	else:
+		host = str(serverConfig.dns.value)
+	return "%s:%s" % (host, serverConfig.port.value)
 
 
 def _emptyConfig(default=""):

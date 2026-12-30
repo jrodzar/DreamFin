@@ -1961,3 +1961,12 @@ msgstr "El servidor ha respondido con un error (HTTP %s) en vez del vídeo, así
 
 msgid "The server closed the connection instead of sending the video, so playback was stopped.\nIt may not be able to read the file."
 msgstr "El servidor ha cortado la conexión en vez de enviar el vídeo, así que se ha detenido la reproducción.\nPuede que no consiga leer el fichero."
+
+msgid "Successfully removed images!"
+msgstr "Imágenes borradas."
+
+msgid "There are no images to remove."
+msgstr "No hay imágenes que borrar."
+
+msgid "Could not remove the images:\n%s"
+msgstr "No se pudieron borrar las imágenes:\n%s"
