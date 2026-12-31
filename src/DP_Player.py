@@ -1463,6 +1463,12 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		151 (7.6.0, 2026-12-31). To stop there is early, and the title plays
 		on; to wind up to the length the server gave left a black picture in 4
 		of 6 times. But nobody who is past the guess is sent back to it.
+
+		Of a converted title the length is that of the list of segments, and
+		the server rounds the last one up: 603 s for a title of 600. Up there
+		is nothing to play, and a jump to 602 left a still picture without an
+		end (8.0.1, 2026-12-31). So the length the server gave comes first,
+		unless the title is past it already and it cannot be right.
 		"""
 		# at 2x and 4x the service says that the title is over
 		if self.seekAction <= int(config.seek.withjumps_after_ff_speed.value):
@@ -1477,8 +1483,11 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			return None
 
 		end, lastSecond = length[1] - 90000, (self.getMediaDuration() - 1) * 90000
-		if end <= position[1] < lastSecond:
+		if lastSecond < end and position[1] < lastSecond + 90000:
 			end = lastSecond
+		elif position[1] >= end:
+			# one jump can land in the very last second, past both
+			end = max(end, lastSecond)
 
 		jump = self.seekAction * int(config.seek.withjumps_forwards_ms.value) * 90
 		return end if position[1] + jump >= end else None

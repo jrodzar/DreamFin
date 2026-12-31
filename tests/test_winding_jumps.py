@@ -304,16 +304,50 @@ class TestTheEndIsNotPassed(_JumpsCase):
 		self.assertEqual(self.player.sought, [])
 		self.assertGreater(self.service.at, 800)
 
-	def test_a_guess_that_is_long_and_past_both(self):
-		self.player.duration = 700
-		self.forward_for(3, 120)
-		self.assertEqual(self.player.sought, [(self.LENGTH - 1) * 90000])
+	def test_a_list_of_segments_is_longer_than_the_title(self):
+		# 603 s for a title of 600, and nothing to play in the last three: a jump
+		# to 602 left a still picture (converted, OpenATV 8.0.1, 2026-12-31)
+		for at in (600, self.LENGTH - 4, self.LENGTH - 0.5):
+			self.setUp()
+			self.service.at = self.service.known = at
+			self.player.length, self.player.duration = (0, (self.LENGTH + 3) * 90000), self.LENGTH
+			self.forward_for(3, 120)
+			self.assertEqual(self.player.sought, [(self.LENGTH - 1) * 90000])
+			self.assertLess(self.furthest, self.LENGTH)
+			self.assertPlaysOn()
 
-		self.setUp()
-		self.service.at = self.service.known = 3630  # seen, of a title of 151 s
-		self.player.length, self.player.duration = (0, 700 * 90000), self.LENGTH
-		self.forward_for(3, 1)
+	def test_a_server_that_says_too_little_stops_it_once(self):
+		self.player.duration = 700
+		self.forward_for(3, 60)
 		self.assertEqual(self.player.sought, [699 * 90000])
+		self.assertPlaysOn()
+
+		# it plays on, so there is more of it than the server said
+		self.service.at = self.service.known = 700
+
+		for _ in range(3):
+			self.player.seekFwd()
+		self.loop.run(180 * 1000)
+		self.assertEqual(self.player.sought, [699 * 90000, (self.LENGTH - 1) * 90000])
+		self.assertPlaysOn()
+
+	def test_past_both(self):
+		# to the end of the title, not to the guess: of one of 151 s, a jump that
+		# landed at 150.1 was sent back to 101.6 (OpenATV 6.4, 2026-12-31)
+		for at in (self.LENGTH - 1, self.LENGTH - 0.9, self.LENGTH, 3630):
+			self.setUp()
+			self.service.at = self.service.known = at
+			self.player.length, self.player.duration = (0, 700 * 90000), self.LENGTH
+			self.forward_for(3, 1)
+			self.assertEqual(self.player.sought, [(self.LENGTH - 1) * 90000])
+
+		# and never further back than the guess, whatever the server says
+		for duration in (0, 1, 600):
+			self.setUp()
+			self.service.at = self.service.known = 750
+			self.player.length, self.player.duration = (0, 700 * 90000), duration
+			self.forward_for(3, 1)
+			self.assertEqual(self.player.sought, [699 * 90000])
 
 	def test_without_a_length_it_goes_on(self):
 		for length in ((1, 601 * 90000), (0, 0), (0, 90000)):
