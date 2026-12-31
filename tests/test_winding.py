@@ -87,6 +87,24 @@ class _InfoBarSeekThatWinds(_InfoBarSeek):
 				self.doPause(False)
 				self.setSeekState(self.SEEK_STATE_PLAY)
 
+	SEEK_STATE_EOF = (1, 0, 0, "END")
+
+	def evEOF(self, seekable=True, first="image"):
+		"""The title is over: the image and the plugin both hear of it."""
+		for who in ("image", "plugin") if first == "image" else ("plugin", "image"):
+			if who == "plugin":
+				getattr(self, "__evEOF")()
+			else:
+				self.imageEOF(seekable)
+
+	def imageEOF(self, seekable):
+		seekstate = self.seekstate
+		if seekstate != self.SEEK_STATE_PAUSE:
+			self.seekstate = self.SEEK_STATE_EOF
+		if seekstate not in (self.SEEK_STATE_PLAY, self.SEEK_STATE_PAUSE) and seekable:
+			self.doEofInternal(True)
+		self.doEofInternal(seekstate == self.SEEK_STATE_PLAY)
+
 	def playpauseService(self):
 		"""PLAY, and PLAY/PAUSE."""
 		if self.seekAction != 0:
@@ -264,6 +282,76 @@ class TestStopWhileWinding(_WindingCase):
 			self.forward(presses)
 			self.player.leavePlayerConfirmed(True)
 			self.assertFalse(self.player.muted)
+
+
+class TestTheEndOfTheTitle(_WindingCase):
+	"""At normal speed, at 2x, at 4x, by jumps and in a pause."""
+
+	WAYS = (lambda player: None, lambda player: player.seekFwd(), lambda player: [player.seekFwd() for _ in range(2)],
+		lambda player: [player.seekFwd() for _ in range(3)], lambda player: player.pauseService())
+
+	def ends(self, way, autoPlay, index, **eof):
+		self.setUp()
+		self.player.autoPlayMode = autoPlay
+		self.player.currentIndex, self.player.listCount = index, 4
+		self.started, self.left = [], []
+
+		def play_media():
+			self.started.append(self.player.currentIndex)
+			self.player.setSeekState(self.player.SEEK_STATE_PLAY)
+		self.player.playMedia = play_media
+		self.player.close = lambda *args: self.left.append(args)
+		way(self.player)
+		self.reports.handed = []
+		self.player.evEOF(**eof)
+
+	def test_the_next_one_of_the_list_not_the_one_after(self):
+		for way in self.WAYS:
+			self.ends(way, True, 0)
+			self.assertEqual((self.started, self.left), ([1], []))
+
+	def test_the_last_one_of_the_list_leaves_once(self):
+		self.ends(self.WAYS[1], True, 3)
+		self.assertEqual((self.started, len(self.left)), ([], 1))
+
+	def test_without_a_list_it_leaves_and_tells_the_server_once(self):
+		for way in self.WAYS:
+			self.ends(way, False, 0)
+			self.assertEqual((self.started, len(self.left)), ([], 1))
+			self.assertEqual(self.reports.kinds().count("close"), 1)
+
+	def test_a_service_that_can_not_seek_any_more_ends_too(self):
+		"""The image says it only once then, with playing False."""
+		self.ends(self.WAYS[1], True, 0, seekable=False)
+		self.assertEqual(self.started, [1])
+
+	def test_at_normal_speed_it_never_depends_on_what_came_before(self):
+		self.ends(self.WAYS[0], True, 0)
+		for _ in range(2):
+			self.player.imageEOF(True)
+			self.player.setSeekState(self.player.SEEK_STATE_PLAY)
+		self.assertEqual(self.started, [1, 2, 3])
+
+	def test_the_next_one_starts_at_normal_speed_and_with_sound(self):
+		for way in self.WAYS[:4]:
+			self.ends(way, True, 0)
+			self.assertEqual((self.started, self.player.seekAction, self.player.muted), ([1], 0, False))
+
+	def test_so_does_the_one_the_keys_ask_for(self):
+		for key, index in (("playNextEntry", 2), ("playPreviousEntry", 0)):
+			for way in self.WAYS[:4] + (lambda player: player.seekBack(),):
+				self.ends(self.WAYS[0], True, 0)
+				way(self.player)
+				getattr(self.player, key)()
+				self.assertEqual((self.started[-1], self.player.seekAction, self.player.muted), (index, 0, False))
+
+	def test_every_title_ends_by_itself(self):
+		for first in ("image", "plugin"):
+			for way in self.WAYS:
+				self.ends(self.WAYS[1], True, 0, first=first)
+				way(self.player)
+				self.player.evEOF(first=first)
+				self.assertEqual((self.started, self.left), ([1, 2], []))
 
 
 class TestNotWinding(_WindingCase):

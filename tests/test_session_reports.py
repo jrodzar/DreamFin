@@ -57,7 +57,8 @@ REPORTS = ("reportPlaybackStart", "reportProgress", "reportStopped", "stopEncodi
 HANDLERS = (
 	"handleProgress", "stopTranscoding", "leavePlayerConfirmed", "updateTimeline",
 	"getPlaybackPosition", "pauseService", "unPauseService", "onSeekStateChanged",
-	"forgetWinding", "stopWinding",
+	"forgetWinding", "stopWinding", "DoSeekAction", "whereWindingEnds",
+	"playNextEntry", "playPreviousEntry", "doEofInternal", "nextPlaylistEntryAvailable", "__evEOF",
 	"bufferEmpty", "bufferFull",
 )
 

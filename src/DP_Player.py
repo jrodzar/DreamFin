@@ -207,6 +207,9 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	# the server has not said yet whether it serves this stream: until it does
 	# the progress reports stay where the playback started (updateTimeline)
 	streamUnproven = False
+
+	# the image said "playing" when this title ended, see doEofInternal()
+	endHandled = False
 	startedAtMs = 0
 	positionBeforeMs = 0
 	externalSubtitle = False
@@ -747,6 +750,11 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 
 		printl("finalIndex: " + str(self.currentIndex), self, "D")
 
+		# the image drops a winding by itself only if the next title takes longer
+		# to start than a tick of its timer: with a quick server it would start
+		# without sound, or jumping
+		self.forgetWinding()
+
 		# stop current playback if exists
 		self.session.nav.stopService()
 
@@ -768,6 +776,11 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		# check if we are at the begining of the list we start at the end
 		if self.currentIndex < 0:
 			self.currentIndex = self.listCount
+
+		# the image drops a winding by itself only if the next title takes longer
+		# to start than a tick of its timer: with a quick server it would start
+		# without sound, or jumping
+		self.forgetWinding()
 
 		# stop current playback if exists
 		self.session.nav.stopService()
@@ -1411,6 +1424,68 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	#===========================================================================
 	#
 	#===========================================================================
+	def DoSeekAction(self):
+		"""One step of the image's winding by jumps: from 8x on, and backwards.
+
+		A repeating timer calls it, every 0.2 s as the image comes. Over HTTP a
+		jump takes longer than that, and enigma2 makes up for every tick it
+		missed before it looks at the remote again. Each time that takes longer
+		than the time before: at 8x a key had to wait for 13 s, and later one
+		for more than 80 s (OpenATV 7.6.0, 2026-12-30). So the next tick counts
+		from the end of this jump, and none is missed.
+
+		Nor does the image look where the title ends: it went on jumping, 2588 s
+		into a title of 151, and PLAY gave a black picture without an end
+		(7.6.0, 2026-12-31). So it stops just before, and the rest is played.
+		"""
+		end = self.whereWindingEnds()
+		if end is not None:
+			self.forgetWinding()
+			self.doSeek(end)
+			self.setSeekState(self.SEEK_STATE_PLAY)
+			return
+
+		super(DP_Player, self).DoSeekAction()
+
+		# a pause, or the end of the title, may have stopped it in between
+		if self.activityTimer.isActive():
+			self.activityTimer.start(int(config.seek.withjumps_repeat_ms.value), False)
+
+	#===========================================================================
+	#
+	#===========================================================================
+	def whereWindingEnds(self):
+		"""One second before the end, in pts, if the next jump forward would go
+		further than that. As the image itself does it since OpenATV 8.0, for a
+		service that can only jump.
+
+		Of a .ts file the player only guesses the length: 102 s of a title of
+		151 (7.6.0, 2026-12-31). To stop there is early, and the title plays
+		on; to wind up to the length the server gave left a black picture in 4
+		of 6 times. But nobody who is past the guess is sent back to it.
+		"""
+		# at 2x and 4x the service says that the title is over
+		if self.seekAction <= int(config.seek.withjumps_after_ff_speed.value):
+			return None
+
+		seek = self.getSeek()
+		if seek is None:
+			return None
+
+		position, length = seek.getPlayPosition(), seek.getLength()
+		if position[0] or length[0] or length[1] < 2 * 90000:
+			return None
+
+		end, lastSecond = length[1] - 90000, (self.getMediaDuration() - 1) * 90000
+		if end <= position[1] < lastSecond:
+			end = lastSecond
+
+		jump = self.seekAction * int(config.seek.withjumps_forwards_ms.value) * 90
+		return end if position[1] + jump >= end else None
+
+	#===========================================================================
+	#
+	#===========================================================================
 	def stopWinding(self):
 		"""End a fast forward, a rewind or a slow motion, as PLAY does."""
 		self.forgetWinding()
@@ -1687,6 +1762,10 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	def __evEOF(self):
 		printl("", self, "S")
 
+		# whatever the image had to say of this end, see doEofInternal(), it
+		# says in one go
+		self.endHandled = False
+
 		printl("got evEOF", self, "W")
 
 		try:
@@ -1917,6 +1996,15 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	#===========================================================================
 	def doEofInternal(self, playing):
 		printl("", self, "S")
+
+		# a title that ends at 2x or 4x: the image says so twice, the second
+		# time with playing False, and the next title of a list was skipped
+		# (InfoBarGenerics of OpenATV 6.4, 7.6 and 8.0). In a pause that is the
+		# only call
+		if self.endHandled and not playing:
+			printl("", self, "C")
+			return
+		self.endHandled = playing
 
 		if self.autoPlayMode:
 			if not self.nextPlaylistEntryAvailable():
