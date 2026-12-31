@@ -287,6 +287,13 @@ class DPS_ServerConfig(ConfigListScreen, Screen, DPH_PlexScreen):
 		# every setting that has had a row, see keyCancel()
 		self.settingsShown = []
 
+		# where the skin wants the letters of the number keys, which the image
+		# shows on a row with text. OpenATV 7.6 and 8.0 put them in the top
+		# left corner of a screen that does not say, over its title and first
+		# row; 6.4 moves them only for a screen that has this
+		self["HelpWindow"] = Pixmap()
+		self["HelpWindow"].hide()
+
 		self.cfglist = []
 		ConfigListScreen.__init__(self, self.cfglist, session, on_change=self.settingChanged)
 
@@ -352,7 +359,7 @@ class DPS_ServerConfig(ConfigListScreen, Screen, DPH_PlexScreen):
 
 		self.cfglist.append(getConfigListEntry(_(" > Server Type"), self.current.serverType, _("Auto detects Emby vs Jellyfin on first contact and sets the color theme.")))
 		self.cfglist.append(getConfigListEntry(_(" > Username"), self.current.username, _("User to log in with. Not needed when an API key is set.")))
-		self.cfglist.append(getConfigListEntry(_(" > Password"), self.current.password, _("Stored as plain text in the enigma2 settings; prefer an API key if that worries you.")))
+		self.cfglist.append(getConfigListEntry(_(" > Password"), self.current.password, _("Stored as plain text in the enigma2 settings;\nprefer an API key if that worries you.")))
 		self.cfglist.append(getConfigListEntry(_(" > API key (optional)"), self.current.accessToken, _("Emby/Jellyfin API key. When set it wins over username/password.")))
 
 		##

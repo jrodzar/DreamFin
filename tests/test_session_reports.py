@@ -57,6 +57,7 @@ REPORTS = ("reportPlaybackStart", "reportProgress", "reportStopped", "stopEncodi
 HANDLERS = (
 	"handleProgress", "stopTranscoding", "leavePlayerConfirmed", "updateTimeline",
 	"getPlaybackPosition", "pauseService", "unPauseService", "onSeekStateChanged",
+	"forgetWinding", "stopWinding",
 	"bufferEmpty", "bufferFull",
 )
 
@@ -442,6 +443,8 @@ class PlayerCase(ServerCase):
 	"""The player's own handlers, wired to the real library: a transcoded
 	title, 600 s in, on playback-A."""
 
+	SEEK = _InfoBarSeek
+
 	def setUp(self):
 		ServerCase.setUp(self)
 		self.reports = self.the_queue()
@@ -461,7 +464,7 @@ class PlayerCase(ServerCase):
 			"__getitem__": lambda player, name: _Anything(),
 			"close": lambda player, *args: None,
 		})
-		player = type("DP_Player", (_InfoBarSeek,), members)()
+		player = type("DP_Player", (self.SEEK,), members)()
 		namespace["DP_Player"] = type(player)
 		player.onPlayStateChanged.append(player.onSeekStateChanged)  # as __init__ does, see TestTheWiring
 		player.session = _Anything()
