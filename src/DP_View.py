@@ -83,6 +83,11 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 	currentEntryDataDict = {}
 	currentIndexDict = {}
 	currentTagTypeDict = {}
+	pendingLoad = None  # the list on its way, until its answer is shown or EXIT drops it
+	# the keys work before the first list comes
+	listViewList = []
+	beforeFilterListViewList = []
+	seen = False  # is the selected title watched: what YELLOW offers to undo
 	showMedia = False
 	showDetail = False
 	isFolder = False
@@ -571,6 +576,10 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 		if self.serverConfig.loadExtraData.value == "1":
 			#self.onEnter(loadExtraData=True)
 			selection = self["listview"].getCurrent()
+			if selection is None:
+				printl("nothing selected, the list is not here yet", self, "D")
+				printl("", self, "C")
+				return
 			media_id = selection[1]['ratingKey']
 			server = selection[1]['server']
 
@@ -833,7 +842,8 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 	def onKeyAudio(self):
 		printl("", self, "S")
 
-		self.displayAudioMenu()
+		if self["listview"].getCurrent() is not None:
+			self.displayAudioMenu()
 
 		printl("", self, "C")
 
@@ -843,7 +853,8 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 	def onKeyText(self):
 		printl("", self, "S")
 
-		self.displaySubtitleMenu()
+		if self["listview"].getCurrent() is not None:
+			self.displaySubtitleMenu()
 
 		printl("", self, "C")
 
@@ -1379,7 +1390,9 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 	def executeLibraryFunction(self):
 		printl("", self, "S")
 
-		if self.seen:
+		if self["listview"].getCurrent() is None:
+			printl("nothing selected, the list is not here yet", self, "D")
+		elif self.seen:
 			self.markUnwatched()
 		else:
 			self.markWatched()
@@ -1677,6 +1690,14 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 	#===========================================================================
 	def onEnter(self):
 		printl("", self, "S")
+
+		if self.pendingLoad is not None:
+			# the answer to the last OK is still on its way: a second request
+			# would count one more level, one that EXIT finds no list for
+			printl("still loading, OK ignored", self, "D")
+			printl("", self, "C")
+			return
+
 		self.lastTagType = None
 
 		selection = self["listview"].getCurrent()
@@ -1798,6 +1819,15 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 	def onLeave(self):
 		printl("", self, "S")
 
+		# EXIT before the answer came: the list on screen is still the one OK
+		# was pressed on, and stays, as if it had not been. The answer is
+		# dropped when it comes: it was shown, and saved, as the list of this
+		# level
+		dropped = self.pendingLoad is not None
+		if dropped:
+			self.pendingLoad = None
+			self.stopBusy()
+
 		# first decrease by one
 		self.viewStep -= 1
 
@@ -1832,6 +1862,10 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 			if self.selection is not None:
 				self.details = self.selection[1]
 				self.context = self.selection[2]
+
+			if dropped:
+				# a skin without the spinner says "Loading..." on the counter
+				self.handleNavigationData()
 
 			if self.viewStep >= 1:
 				self.leaving = False
@@ -1890,7 +1924,16 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 				pass
 		self.startBusy()
 
-		runInThread(lambda: self.loadLibrary(entryData, forceUpdate), self.onLibraryLoaded, screen=self)
+		load = self.pendingLoad = object()
+
+		def onDone(libraryDataArr, error):
+			if self.pendingLoad is not load:
+				printl("EXIT or a newer request dropped this one, its answer is ignored", self, "D")
+				return
+			self.pendingLoad = None
+			self.onLibraryLoaded(libraryDataArr, error)
+
+		runInThread(lambda: self.loadLibrary(entryData, forceUpdate), onDone, screen=self)
 
 		printl("", self, "C")
 
@@ -2808,6 +2851,12 @@ class DP_View(DPH_Screen, DPH_ScreenHelper, DPH_MultiColorFunctions, DPH_Filter)
 	#===========================================================================
 	def initiateRefresh(self):
 		printl("", self, "S")
+
+		if self["listview"].getCurrent() is None:
+			printl("nothing selected, the list is not here yet", self, "D")
+			printl("", self, "C")
+			return
+
 		self.forceUpdate = True
 
 		if not self.isFolder:

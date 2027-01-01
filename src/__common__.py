@@ -26,6 +26,7 @@ You should have received a copy of the GNU General Public License
 #===============================================================================
 import sys
 import os
+import re
 import binascii
 import datetime
 import shutil
@@ -834,6 +835,53 @@ def isMissingVideoSinkError(message, root=""):
 	available!" - on a box with no video sink: the report names the codec, but
 	what is missing is the sink."""
 	return (message or "").startswith("GStreamer plugin ") and gstVideoSinkMissing(root)
+
+
+def tsDemuxLosesItsPlace(root=""):
+	"""True when the image's player loses its place in a .ts file it is handed
+	as it is: after the first jump - a resume is one - the positions it gives
+	are wrong, and winding or resuming no longer lands where it should.
+
+	Seen on one receiver with OpenATV 7.6.0 and 8.0.1, not with 6.4 or 7.2
+	(2026-12-31). What fits all of it is a patch oe-alliance-core gives its
+	GStreamer since 1.28.3 (0009-tsdemux-cc-recovery-hls): it drops the clock
+	of the file at every jump. 1.28.8-r1 mends it (0019-tsdemux-keep-the-pcr-
+	observations-valid-over-a-seek). Through the server the same titles are
+	fine: a playlist is not read that way.
+
+	Only when GStreamer is what plays: not with servicehisilicon loaded, nor
+	with serviceapp put in its place. serviceapp takes that place when its
+	library is loaded and finds this file (serviceapp.cpp); the file alone
+	says nothing - a box was seen with it and no serviceapp left to read it.
+	root is for the tests."""
+	loaded = _readProc(root + "/proc/self/maps", binary=True) or b""
+	if b"servicehisilicon" in loaded:
+		return False
+	if b"serviceapp.so" in loaded and os.path.exists(root + "/etc/enigma2/serviceapp_replaceservicemp3"):
+		return False
+	for libdir in ("/var/lib", "/usr/lib"):
+		control = _readProc(root + libdir + "/opkg/info/gstreamer1.0-plugins-bad-mpegtsdemux.control", binary=True)
+		if control:
+			version = re.search(r"^Version:\s*(\S+)", control.decode("utf-8", "replace"), re.M)
+			return version is not None and _isTsDemuxThatLosesItsPlace(version.group(1))
+	return False
+
+
+def _isTsDemuxThatLosesItsPlace(version):
+	"""The versions known to carry the first patch without the second. The 7.6
+	images stay on 1.28.4 and had no fix up to r0.2: a later revision there may
+	bring it, so it is not taken for a broken one. A version that does not read
+	like these is not either: the file then plays as it always did."""
+	match = re.match(r"(?:\d+:)?(\d+)\.(\d+)\.(\d+)-r(\d+)(?:\.(\d+))?$", version)
+	if match is None:
+		return False
+	numbers = tuple(int(number or 0) for number in match.groups())
+	release, revision = numbers[:3], numbers[3:]
+	if release == (1, 28, 4):
+		return revision <= (0, 2)
+	if release == (1, 28, 8):
+		return revision < (1, 0)
+	return (1, 28, 3) <= release < (1, 28, 8)
 
 #===============================================================================
 #

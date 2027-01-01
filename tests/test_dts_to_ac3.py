@@ -902,7 +902,7 @@ class TestTheGuardIsWiredIn(unittest.TestCase):
 
 	def test_it_starts_with_a_converted_playback_and_only_then(self):
 		body = _method_source("play")
-		self.assertRegex(body, r"\n(\t+)if self\.audioOnlyTranscode:\n\1\tself\.startCopyGuard\(\)\n")
+		self.assertRegex(body, r"\n(\t+)if self\.audioOnlyTranscode or self\.throughServer:\n\1\tself\.startCopyGuard\(\)\n")
 		self.assertEqual(body.count("startCopyGuard("), 1)
 		# after the start report: Emby says nothing before it
 		self.assertLess(body.index("reportPlaybackStart("), body.index("startCopyGuard("))

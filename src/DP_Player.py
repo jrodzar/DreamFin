@@ -197,7 +197,10 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	seekwatcherThread = None
 	missingVideoSinkNotified = False
 	audioOnlyTranscode = False
+	throughServer = False  # a .ts file the server hands over, all of it copied
 	copyGuard = None
+	# (title, resumed) of the title that playTheFileItself starts again
+	resumeAnswered = None
 	copyGuardTries = 0
 	streamGuard = None
 	streamGuardTries = 0
@@ -612,7 +615,14 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	def checkResume(self, resumeStamp):
 		printl("", self, "S")
 
-		if resumeStamp > 0 and self.resumeMode:
+		# a title that starts again from its file (playTheFileItself) was
+		# asked already, or was not to be asked: not a second time
+		answered, self.resumeAnswered = self.resumeAnswered, None
+
+		if answered is not None and answered[0] == self.media_id:
+			self.play(resume=answered[1] and resumeStamp > 0)
+
+		elif resumeStamp > 0 and self.resumeMode:
 			#mh - resume locks up too often so disable #
 			self.session.openWithCallback(self.handleResume, MessageBox, _(" This file was partially played.\n\n Do you want to resume?"), MessageBox.TYPE_YESNO)
 
@@ -831,7 +841,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			library, itemId, sourceId, playback = self.plexInstance, self.id, self.mediaSourceId, self.transcodingSession
 			transcoding = self.playbackType == "1"
 			sessionReports.send(lambda: library.reportPlaybackStart(itemId, startMs, False, sourceId, playback, transcoding))
-			if self.audioOnlyTranscode:
+			if self.audioOnlyTranscode or self.throughServer:
 				self.startCopyGuard()
 			self.startStreamGuard()
 
@@ -1212,6 +1222,10 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	# thumbnail-sized picture, depending on the server): a few seconds in, ask
 	# the server what it is doing, and stop if so. A single-shot timer and a
 	# worker thread - nothing here may wait on the main loop.
+	#
+	# The same goes for a .ts file the server hands over because this box loses
+	# its place in it (throughServer) - but that is the plugin's own doing, not
+	# an option anybody turned on: the title then plays from the file itself.
 	#===========================================================================
 	def startCopyGuard(self):
 		printl("", self, "S")
@@ -1256,6 +1270,9 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 				# one of our dialogs is on top, and a screen cannot close
 				# under it: come back when it is gone
 				self.copyGuard.start(COPY_GUARD_MS, True)
+			elif self.throughServer:
+				printl("the server re-encodes the video of this .ts instead of copying it: playing the file itself", self, "W")
+				self.playTheFileItself()
 			else:
 				printl("the server re-encodes the video instead of copying it: stopping", self, "W")
 				Notifications.AddNotification(MessageBox, _("The server is converting the video of this title instead of copying it, so playback was stopped.\nPlay it with the Transcoded playback type, or turn off 'Convert DTS audio to AC3' for this server."), type=MessageBox.TYPE_INFO, timeout=20)
@@ -1265,6 +1282,24 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 			self.copyGuardTries -= 1
 			if self.copyGuardTries > 0:
 				self.copyGuard.start(COPY_GUARD_MS, True)
+
+		printl("", self, "C")
+
+	#===========================================================================
+	# the title that is playing once more, the way next and previous start one:
+	# the library no longer asks the server for a .ts
+	#===========================================================================
+	def playTheFileItself(self):
+		printl("", self, "S")
+
+		self.copyGuard = None
+		self.resumeAnswered = (self.media_id, bool(self.resume))
+		self.plexInstance.playTransportStreamsAsTheyAre()
+		self.handleProgress()
+		self.stopTranscoding()
+		self.forgetWinding()
+		self.session.nav.stopService()
+		self.playMedia()
 
 		printl("", self, "C")
 
@@ -1606,6 +1641,7 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 		self.mediaSourceId = self.playbackData.get('mediaSourceId') or None
 		self.playbackType = str(self.playbackData['playbackType'])
 		self.audioOnlyTranscode = bool(self.playbackData.get('audioOnlyTranscode'))
+		self.throughServer = bool(self.playbackData.get('throughServer'))
 		self.externalSubtitle = bool(self.playbackData.get('externalSubtitle'))
 		self.connectionType = str(self.playbackData['connectionType'])
 		self.universalTranscoder = self.playbackData['universalTranscoder']
@@ -2032,14 +2068,13 @@ class DP_Player(Screen, InfoBarBase, InfoBarShowHide, InfoBarCueSheetSupport,
 	def nextPlaylistEntryAvailable(self):
 		printl("", self, "S")
 
-		if self.listCount > 1:
-			if (self.currentIndex + 1) < self.listCount:
-
-				printl("", self, "C")
-				return True
+		# listCount is the index of the last entry, not how many there are:
+		# taken for a count, the last title of a list never followed the one
+		# before it, and in a list of two nothing followed at all
+		available = self.currentIndex < self.listCount
 
 		printl("", self, "C")
-		return False
+		return available
 
 	#===========================================================================
 	#

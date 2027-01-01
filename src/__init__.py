@@ -102,6 +102,12 @@ config.plugins.dreamfin.skinfolderpath = ConfigDirectory(default=defaultSkinsFol
 
 config.plugins.dreamfin.seekTime = ConfigInteger(default=5, limits=(1, 30))
 
+# .ts files in Streamed playback: "auto" has the server hand them over, the
+# video and the sound copied, on a box that loses its place in them after a
+# jump (tsDemuxLosesItsPlace). Not in the settings screens: "always" and
+# "never" are for finding out what a box does
+config.plugins.dreamfin.tsThroughServer = ConfigSelection(default="auto", choices=[("auto", "auto"), ("always", "always"), ("never", "never")])
+
 # accent color of the last entered server; decides which skin variant the
 # next plugin start loads (jellyfin lilac is the fresh-install default)
 config.plugins.dreamfin.lastAccent = ConfigSelection(default="jellyfin", choices=[("emby", "Emby"), ("jellyfin", "Jellyfin")])

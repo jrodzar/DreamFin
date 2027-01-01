@@ -45,7 +45,7 @@ else:
 
 from Components.config import config
 
-from .__common__ import printl2 as printl, getUUID, getVersion, IMAGE_SIZE_PLACEHOLDER, isRecentlyAdded, newPlaybackId, boxSupportsHdr, STREAM_CUT
+from .__common__ import printl2 as printl, getUUID, getVersion, IMAGE_SIZE_PLACEHOLDER, isRecentlyAdded, newPlaybackId, boxSupportsHdr, tsDemuxLosesItsPlace, STREAM_CUT
 from .__plugin__ import Plugin, getPlugin
 from .__init__ import _  # _ is translation
 
@@ -153,10 +153,18 @@ TOKEN_QUERY_NAMES = ("api_key", "ApiKey")
 # out of a TS.
 DTS_CODECS = ("dts",)
 COPYABLE_VIDEO_CODECS = ("h264", "hevc", "mpeg2video")
+# the sound both servers copy into those segments byte for byte (measured on
+# Emby 4.10 and Jellyfin 12.4, 2026-12-31), and the only kind of DTS that was
+# measured: the plain one, not DTS-HD. The MP2 of many TV recordings is not
+# here because it has not been measured
+COPYABLE_AUDIO_CODECS = ("ac3", "eac3", "dts")
+COPYABLE_DTS_PROFILES = ("dts",)
 # what the servers call the container of a .ts file: Emby 4.10 says "mpegts"
 # and Jellyfin 12.4 "ts" for the very same files (measured 2026-12-17). The
 # others are the names a Blu-ray stream goes by; no server was asked for those
 TRANSPORT_STREAM_CONTAINERS = ("ts", "mpegts", "m2ts", "mts")
+# ... and the ones the server was seen to hand over whole (_transportStreamPlan)
+MEASURED_TS_CONTAINERS = ("ts", "mpegts")
 # subtitle tracks that are text: the server hands any of them over as a
 # SubRip file (/Videos/<id>/<source>/Subtitles/<Index>/Stream.srt), whatever
 # they are in the file - ASS included, which OpenATV 7.6 and 8.0 no longer
@@ -284,6 +292,10 @@ class EmbyLibrary(object):
 		# True while the playback being served is a video copy with its DTS
 		# track converted (set by every playLibraryMedia, both ways)
 		self.g_audioOnlyTranscode = False
+		# ... and while it is a .ts file the server hands over, all of it
+		# copied; and whether this server re-encoded one instead
+		self.g_throughServer = False
+		self.g_reencodesTransportStreams = False
 		self.g_currentMediaSourceId = None
 		# the audio/subtitle tracks the dialogs pick, consumed by transcode()
 		# (Emby has no server-side "set active stream" call): each one is
@@ -1990,8 +2002,10 @@ class EmbyLibrary(object):
 		# transcoded playback (playbackType 1) swaps the direct URL for the
 		# HLS/progressive transcode URL; direct/local keep the resolved url -
 		# unless this is a streamed title whose DTS track the server is asked
-		# to convert, which is an HLS stream too (its video copied)
+		# to convert, which is an HLS stream too (its video copied), or a .ts
+		# file this box loses its place in (all of it copied)
 		audioOnly = None
+		throughServer = False
 		externalSubtitle = False
 		if self.g_transcode == "true" and not isExtraData:
 			playUrl = self.transcode(myId, url)
@@ -2000,6 +2014,10 @@ class EmbyLibrary(object):
 			if audioOnly:
 				playUrl = self.audioOnlyTranscode(myId, audioOnly)
 			else:
+				plan = self._transportStreamPlan(isExtraData)
+				playUrl = self.transportStreamThroughServer(myId, plan, url) if plan else None
+				throughServer = playUrl is not None
+			if not playUrl:
 				playUrl = self.appendTokenToUrl(url)
 				# the original file, and a text subtitle picked for it: the
 				# player gets the track as a file of its own
@@ -2011,8 +2029,10 @@ class EmbyLibrary(object):
 		# decided again for every playback: the title before this one must not
 		# leave its answer behind
 		self.g_audioOnlyTranscode = audioOnly is not None
+		self.g_throughServer = throughServer
 
-		converted = self.g_audioOnlyTranscode or (self.g_transcode == "true" and not isExtraData)
+		served = self.g_audioOnlyTranscode or self.g_throughServer
+		converted = served or (self.g_transcode == "true" and not isExtraData)
 
 		playerData = {
 			"playUrl": playUrl,
@@ -2025,8 +2045,9 @@ class EmbyLibrary(object):
 			"multiUserServer": True,  # Emby/Jellyfin always expose /Sessions
 			# there is an encode on the server to stop when leaving, exactly
 			# as in transcoded playback
-			"playbackType": "1" if self.g_audioOnlyTranscode else self.serverConfig_playbackType,
+			"playbackType": "1" if served else self.serverConfig_playbackType,
 			"audioOnlyTranscode": self.g_audioOnlyTranscode,
+			"throughServer": self.g_throughServer,
 			# the address carries a subtitle file: the player switches it on
 			"externalSubtitle": externalSubtitle,
 			"connectionType": self.serverConfig_connectionType,
@@ -2062,7 +2083,7 @@ class EmbyLibrary(object):
 
 	def reportPlaybackStart(self, itemId, positionMs=0, isPaused=False, mediaSourceId=None, playSessionId=None, transcoding=None):
 		if transcoding is None:
-			transcoding = self.g_transcode == "true" or self.g_audioOnlyTranscode
+			transcoding = self.g_transcode == "true" or self.g_audioOnlyTranscode or self.g_throughServer
 		body = {
 			"ItemId": jsonToStr(itemId),
 			"MediaSourceId": mediaSourceId or self.g_currentMediaSourceId or jsonToStr(itemId),
@@ -2267,13 +2288,13 @@ class EmbyLibrary(object):
 		return str(getattr(self.g_serverConfig, "dtsToAc3Files", _emptyConfig("all")).value) == "ts"
 
 	@staticmethod
-	def _isTransportStream(source):
+	def _isTransportStream(source, names=TRANSPORT_STREAM_CONTAINERS):
 		"""Whether this MediaSource is an MPEG transport stream: by the container
 		the server names, or by the file's extension when it names none."""
 		container = jsonToStr(source.get("Container")).lower()
 		if not container:
 			container = os.path.splitext(jsonToStr(source.get("Path")))[1].lower().lstrip(".")
-		return any(name.strip() in TRANSPORT_STREAM_CONTAINERS for name in container.split(","))
+		return any(name.strip() in names for name in container.split(","))
 
 	def _playingSource(self):
 		"""The MediaSource about to play - the version picked in its dialog -
@@ -2425,6 +2446,19 @@ class EmbyLibrary(object):
 		printl("myId: " + str(myId), self, "S")
 
 		videoCodec, audioIndex = plan
+		resolved = self._videoCopyUrl(myId, videoCodec, [
+			("AudioCodec", "ac3"),
+			("AllowAudioStreamCopy", "false"),
+			("AudioStreamIndex", audioIndex),
+			("AudioChannels", "6"),
+			("AudioBitrate", "640000"),
+		])
+		printl("audio-only transcode URL: " + str(resolved), self, "C")
+		return resolved
+
+	def _videoCopyUrl(self, myId, videoCodec, audioParams):
+		"""The HLS stream of the title with its video copied, see
+		audioOnlyTranscode(), and its sound as audioParams says."""
 		params = [
 			("DeviceId", self.g_sessionID),
 			("MediaSourceId", self.g_currentMediaSourceId or ""),
@@ -2432,19 +2466,71 @@ class EmbyLibrary(object):
 			("VideoCodec", videoCodec),
 			("AllowVideoStreamCopy", "true"),
 			("AllowInterlacedVideoStreamCopy", "true"),
-			("AudioCodec", "ac3"),
-			("AllowAudioStreamCopy", "false"),
-			("AudioStreamIndex", audioIndex),
-			("AudioChannels", "6"),
-			("AudioBitrate", "640000"),
-			("SegmentContainer", "ts"),
-		]
+		] + audioParams + [("SegmentContainer", "ts")]
 		masterPath = "/Videos/%s/master.m3u8?%s" % (jsonToStr(myId), self._encodeParams(params))
 		masterUrl = self.appendTokenToUrl(self.getContentUrl(masterPath))
+		return self._prefetchMasterPlaylist(masterUrl, preferVideoCopy=True)
 
-		resolved = self._prefetchMasterPlaylist(masterUrl, preferVideoCopy=True)
-		printl("audio-only transcode URL: " + str(resolved), self, "C")
+	#===============================================================================
+	# .ts FILES THROUGH THE SERVER. Some images lose their place in a .ts after
+	# the first jump (tsDemuxLosesItsPlace): there, such a title is asked for as
+	# an HLS stream with the video AND the sound copied. It is the same picture
+	# and the same sound; what does not come along is the other audio tracks and
+	# the subtitles inside the file. Whatever is not known to work that way
+	# plays as it always did.
+	#===============================================================================
+
+	def _transportStreamPlan(self, isExtraData=False):
+		"""(video codec, audio stream Index, audio codec) when this playback is
+		to be served that way, else None: Streamed playback of a .ts file, on
+		such a box, of codecs both servers were seen to copy, and with no
+		subtitle picked for it - that one needs the file itself."""
+		if isExtraData or self.g_stream != "1" or self.g_transcode == "true" or self.g_reencodesTransportStreams:
+			return None
+		source = self._playingSource()
+		if source is None or not self._isTransportStream(source, MEASURED_TS_CONTAINERS) or jsonToStr(source.get("Protocol")) != "File":
+			return None
+		wanted = str(config.plugins.dreamfin.tsThroughServer.value)
+		if wanted == "never" or (wanted != "always" and not tsDemuxLosesItsPlace()):
+			return None
+		if self._chosenIndex(self.g_subtitleChoice) is not None:
+			printl("a .ts file, with a subtitle picked for it: playing the original file", self, "I")
+			return None
+		video = self._streamsOf(source, "Video")
+		videoCodec = jsonToStr(video[0].get("Codec")).lower() if video else ""
+		audio = self._audioStreamToPlay(source) or {}
+		audioCodec = jsonToStr(audio.get("Codec")).lower()
+		profile = jsonToStr(audio.get("Profile")).lower()
+		copied = videoCodec in COPYABLE_VIDEO_CODECS and audioCodec in COPYABLE_AUDIO_CODECS
+		if not copied or (audioCodec in DTS_CODECS and profile not in COPYABLE_DTS_PROFILES):
+			printl("a .ts file, but '%s' and '%s' (%s) are not both known to be copied: playing the original file" % (videoCodec, audioCodec, profile), self, "I")
+			return None
+		return (videoCodec, jsonToStr(audio.get("Index")), audioCodec)
+
+	def transportStreamThroughServer(self, myId, plan, url):
+		"""URL of the HLS stream for plan, or None when the server does not
+		serve it: asked first, as the player would, because a server that may
+		not convert for this user serves the file at url all the same."""
+		printl("myId: " + str(myId), self, "S")
+
+		videoCodec, audioIndex, audioCodec = plan
+		resolved = self._videoCopyUrl(myId, videoCodec, [
+			("AudioCodec", audioCodec),
+			("AllowAudioStreamCopy", "true"),
+			("AudioStreamIndex", audioIndex),
+		])
+		refusal = self.streamRefusal(resolved, self._originalFileUrl(url))
+		if refusal is not False:
+			printl("the server does not hand over this .ts file (%s): playing the original file" % str(refusal), self, "W")
+			self.stopEncoding()
+			resolved = None
+		printl(".ts through the server: " + str(resolved), self, "C")
 		return resolved
+
+	def playTransportStreamsAsTheyAre(self):
+		"""This server re-encodes them when it is asked to copy: no more of
+		that until the server is opened again."""
+		self.g_reencodesTransportStreams = True
 
 	def videoCopyState(self, itemId):
 		"""What the server says it does with the video of the stream it is
