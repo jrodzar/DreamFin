@@ -203,14 +203,30 @@ class TestTheRequest(TsTestCase):
 
 	def test_every_codec_that_was_seen_copied(self):
 		for videoCodec in ("h264", "HEVC", "mpeg2video"):
-			for audioCodec in ("ac3", "EAC3", "dts"):
+			for audioCodec in ("ac3", "EAC3", "dts", "MP2"):
 				plan = None
 				self.play(ts_title(videoCodec, audioCodec))
 				plan = self.lib._transportStreamPlan()
 				self.assertEqual(plan, (videoCodec.lower(), "1", audioCodec.lower()))
 
+	def test_the_recording_of_a_broadcast_with_mp2(self):
+		"""Seen on a box (2027-01-01): read from its file, the first jump
+		ended it and it was left as watched."""
+		q = self.assertThroughTheServer(self.play(ts_title("h264", "mp2")))
+		self.assertEqual((q.get("VideoCodec"), q.get("AllowVideoStreamCopy"), q.get("AllowInterlacedVideoStreamCopy")), (["h264"], ["true"], ["true"]))
+		self.assertEqual((q.get("AudioCodec"), q.get("AllowAudioStreamCopy"), q.get("AudioStreamIndex")), (["mp2"], ["true"], ["1"]))
+
+	def test_a_recording_whose_sound_is_stream_0(self):
+		"""Seen on a box (2027-01-01): an SD recording, MPEG-2 and MP2, that
+		both servers list with the sound as stream 0 and the video as stream 1.
+		The 0 has to reach the server as it is."""
+		sound = dict(dts._audio(0, "mp2", "German", language="deu"), Profile=None)
+		version = dict(dts._source("src-0", [sound, dts._video("mpeg2video", 1)], defaultAudio=0), Container="ts", Protocol="File", VideoType="VideoFile")
+		q = self.assertThroughTheServer(self.play(dts._title(MOVIE_ID, version)))
+		self.assertEqual((q.get("VideoCodec"), q.get("AudioCodec"), q.get("AudioStreamIndex")), (["mpeg2video"], ["mp2"], ["0"]))
+
 	def test_the_track_picked_in_the_audio_dialog(self):
-		detail = ts_title("h264", "mp2")
+		detail = ts_title("h264", "aac")
 		self.serve(detail)
 		self.pick_audio(detail, "English")
 		q = self.assertThroughTheServer(self.play(detail))
@@ -246,7 +262,7 @@ class TestWhatStaysAsItWas(TsTestCase):
 			self.assertAsItAlwaysDid(ts_title(container=container))
 
 	def test_sound_nobody_saw_copied(self):
-		for audioCodec in ("mp2", "aac", "mp3", "truehd", "aac_latm", ""):
+		for audioCodec in ("aac", "mp3", "mp1", "truehd", "aac_latm", ""):
 			self.assertAsItAlwaysDid(ts_title(audioCodec=audioCodec))
 
 	def test_dts_other_than_the_plain_one(self):

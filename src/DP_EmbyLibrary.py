@@ -155,9 +155,11 @@ DTS_CODECS = ("dts",)
 COPYABLE_VIDEO_CODECS = ("h264", "hevc", "mpeg2video")
 # the sound both servers copy into those segments byte for byte (measured on
 # Emby 4.10 and Jellyfin 12.4, 2026-12-31), and the only kind of DTS that was
-# measured: the plain one, not DTS-HD. The MP2 of many TV recordings is not
-# here because it has not been measured
-COPYABLE_AUDIO_CODECS = ("ac3", "eac3", "dts")
+# measured: the plain one, not DTS-HD. MP2 is the sound of most SD recordings
+# of a broadcast: measured with one the day after, and played that way by a
+# box under OpenATV 7.6.0 and 8.0.1. Without it such a recording is read from
+# its file there, and its first jump ends it
+COPYABLE_AUDIO_CODECS = ("ac3", "eac3", "dts", "mp2")
 COPYABLE_DTS_PROFILES = ("dts",)
 # what the servers call the container of a .ts file: Emby 4.10 says "mpegts"
 # and Jellyfin 12.4 "ts" for the very same files (measured 2026-12-17). The
