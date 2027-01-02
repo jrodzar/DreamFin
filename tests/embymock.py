@@ -228,7 +228,9 @@ class MockEmby(object):
 		self.httpd.requests = []
 		self.port = self.httpd.server_address[1]
 		self.host = "127.0.0.1"
-		self._thread = threading.Thread(target=self.httpd.serve_forever)
+		# serve_forever looks every poll_interval whether it was told to stop,
+		# and stop() waits for that look: half a second by default, on every test
+		self._thread = threading.Thread(target=self.httpd.serve_forever, args=(0.02,))
 		self._thread.daemon = True
 
 	# -- lifecycle -----------------------------------------------------------
