@@ -30,13 +30,18 @@ SRC = os.path.join(helpers.REPO_ROOT, "src")
 MAIN_MENU = os.path.join(SRC, "DP_MainMenu.py")
 
 
-def _closed_port():
-	"""A port nobody listens on: taken, and given back."""
+def _closed_port(test):
+	"""A port nobody listens on, kept until the test is over.
+
+	It used to be taken and given back before the check, and nothing then
+	keeps the system from handing it to somebody else while the check is
+	still at it: Windows takes two seconds to turn a local connection down.
+	A socket that is bound and does not listen turns callers down just the
+	same, and as long as it is open the port is nobody else's."""
 	sock = socket.socket()
 	sock.bind(("127.0.0.1", 0))
-	port = sock.getsockname()[1]
-	sock.close()
-	return port
+	test.addCleanup(sock.close)
+	return sock.getsockname()[1]
 
 
 class _Listener(object):
@@ -94,7 +99,7 @@ class TestAskingTheServer(unittest.TestCase):
 		self.assertEqual(listener.received, [b""])
 
 	def test_nobody_listens(self):
-		self.assertIs(common.testServerConnectivity("127.0.0.1:%d" % _closed_port()), False)
+		self.assertIs(common.testServerConnectivity("127.0.0.1:%d" % _closed_port(self)), False)
 
 	def test_it_is_looked_up_by_the_name_in_the_settings_and_by_no_other(self):
 		mock = MockEmby().start()
@@ -112,7 +117,7 @@ class TestAskingTheServer(unittest.TestCase):
 	def test_a_second_address_is_tried_when_the_first_does_not_answer(self):
 		mock = MockEmby().start()
 		self.addCleanup(mock.stop)
-		closed = _closed_port()
+		closed = _closed_port(self)
 		self.resolve(lambda real, host, port: [
 			(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", closed)),
 			(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", mock.port))])
@@ -174,7 +179,7 @@ class TestAskingAServerSetUpByIp(unittest.TestCase):
 		self.assertIs(common.testPlexConnectivity("127.0.0.1", mock.port), True)
 
 	def test_nobody_listens(self):
-		self.assertIs(common.testPlexConnectivity("127.0.0.1", _closed_port()), False)
+		self.assertIs(common.testPlexConnectivity("127.0.0.1", _closed_port(self)), False)
 
 	def test_a_port_that_does_not_exist_is_an_offline_server_and_not_a_crash(self):
 		opened = []
